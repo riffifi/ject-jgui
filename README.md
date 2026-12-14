@@ -321,3 +321,11 @@ select a single-line range. Columns are 1-based Unicode scalar positions;
 the ending column is exclusive. Omit `end_column` to move the caret without
 selecting. Invalid ranges and active IME composition leave the input unchanged.
 Apps can bind `F3` and `Shift+F3` for repeated Find.
+
+For tabbed editors, mark a multiline widget with an explicit `id`,
+`buffer_key` and `retain_buffer = true`. A hidden descriptor retains native
+undo, cursor, selection, and scroll state without mounting a widget or
+accepting input. Remove the descriptor to release the history when a tab
+closes. At most eight hidden buffers are parked; edits that replace a
+document's contents still remount the buffer. History snapshots are bounded
+per undo/redo stack by count and byte size.
