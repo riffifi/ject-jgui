@@ -177,15 +177,17 @@ end
 # A view returns ordinary widgets from the current state. It runs initially and
 # after each event, so conditionals and comprehensions work like normal Ject.
 # Handle events in one stable function instead of installing callbacks per render.
-export fn application(title, view, on_event = nil, state = {}, width = 680, height = 560, theme = "linen")
+export fn application(title, view, on_event = nil, state = {}, width = 680, height = 560, theme = "linen", confirm_close = false, shortcuts = {})
     let app = document(title, [], width, height, state, theme)
     app.view = view
     app.on_event = on_event
+    app.confirm_close = confirm_close
+    app.shortcuts = shortcuts
     return app
 end
 
-export fn app(title, view, on_event = nil, state = {}, width = 680, height = 560, theme = "linen")
-    return show(application(title, view, on_event, state, width, height, theme))
+export fn app(title, view, on_event = nil, state = {}, width = 680, height = 560, theme = "linen", confirm_close = false, shortcuts = {})
+    return show(application(title, view, on_event, state, width, height, theme, confirm_close, shortcuts))
 end
 
 # Run the real application event/state/view pipeline without opening a window.
