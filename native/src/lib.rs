@@ -1,6 +1,7 @@
 mod brockmann;
 mod document;
 mod picker;
+mod runner;
 mod theme;
 
 use document::*;
@@ -14,6 +15,7 @@ pub(crate) struct Output {
     error: Option<String>,
     focus: Option<FocusRequest>,
     dialog: Option<picker::Request>,
+    run: Option<runner::Action>,
 }
 
 /// A session owns state independently of windows and graphics devices.
@@ -128,6 +130,7 @@ impl Session {
             &self.output.values,
         )?;
         let mut close = merge_action(&action, &mut self.output);
+        self.record_run(kind, &action);
         let action = emit_event(
             self.host,
             self.on_event,
@@ -137,6 +140,7 @@ impl Session {
             &self.output.values,
         )?;
         close |= merge_action(&action, &mut self.output);
+        self.record_run(kind, &action);
         self.refresh()?;
         if !close && kind == "click" && widget["close"] == true {
             close = self.request_close();
@@ -147,8 +151,17 @@ impl Session {
     fn app_event(&mut self, kind: &str, id: &str, value: Value) -> Result<bool, String> {
         let action = emit_event(self.host, self.on_event, kind, id, value, &self.output.values)?;
         let close = merge_action(&action, &mut self.output);
+        self.record_run(kind, &action);
         self.refresh()?;
         Ok(close)
+    }
+
+    fn record_run(&mut self, kind: &str, action: &Value) {
+        if matches!(kind, "click" | "shortcut") {
+            if let Some(request) = action.get("runner").and_then(runner::Action::parse) {
+                self.output.run = Some(request);
+            }
+        }
     }
 
     fn request_close(&mut self) -> bool {
@@ -166,6 +179,7 @@ impl Session {
         let previous = self.output.values.clone();
         let pending_focus = self.output.focus.clone();
         let pending_dialog = self.output.dialog.clone();
+        let pending_run = self.output.run.clone();
         match self.app_event(kind, id, value) {
             Ok(close) => close,
             Err(_) => {
@@ -174,6 +188,7 @@ impl Session {
                 self.output.values = previous;
                 self.output.focus = pending_focus;
                 self.output.dialog = pending_dialog;
+                self.output.run = pending_run;
                 eprintln!("JGUI {kind} handler failed; window kept open");
                 false
             }

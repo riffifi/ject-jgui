@@ -367,6 +367,11 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.{key} must be a boolean"));
                 }
             }
+            if let Some(key) = widget.get("buffer_key").filter(|key| !key.is_null()) {
+                if kind != "multiline" || !key.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 128) {
+                    return Err(format!("{location}.buffer_key must be a non-empty string of at most 128 bytes for a multiline widget"));
+                }
+            }
             if let Some(read_only) = widget.get("read_only") {
                 if kind != "multiline" || !read_only.is_boolean() {
                     return Err(format!("{location}.read_only is a boolean for multiline widgets"));
@@ -503,6 +508,11 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
     let has_handler = document.get("on_event").and_then(ject_native::callback_id).is_some();
     if document.get("confirm_close").and_then(Value::as_bool) == Some(true) && !has_handler {
         return Err("confirm_close requires an app event handler".into());
+    }
+    if let Some(value) = document.get("runner_executable").filter(|v| !v.is_null()) {
+        if !has_handler || !value.as_str().is_some_and(|p| std::path::Path::new(p).is_absolute()) {
+            return Err("runner_executable requires an app event handler and a trusted absolute path".into());
+        }
     }
     if let Some(value) = document.get("shortcuts") {
         let shortcuts = value.as_object().ok_or("document.shortcuts must be a dictionary")?;
