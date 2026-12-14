@@ -315,3 +315,9 @@ panel distinct from the surrounding controls.
 
 Single-line inputs can set `submit = "command_id"` to emit a shortcut event
 on Enter while focused. It does not fire during IME composition or on key repeat.
+
+Use `{focus: {id: "source", line: 12, column: 4, end_column: 9}}` to
+select a single-line range. Columns are 1-based Unicode scalar positions;
+the ending column is exclusive. Omit `end_column` to move the caret without
+selecting. Invalid ranges and active IME composition leave the input unchanged.
+Apps can bind `F3` and `Shift+F3` for repeated Find.

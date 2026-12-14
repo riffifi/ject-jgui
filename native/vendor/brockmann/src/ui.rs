@@ -59,6 +59,7 @@ pub enum Key {
     Backspace,
     Delete,
     Character(String),
+    F3,
     F5,
     F9,
     F10,
@@ -874,6 +875,27 @@ impl Ui {
             if !editor.jump_to_line(&mut self.fonts, line) {
                 return false;
             }
+        }
+        self.focus_widget(id);
+        true
+    }
+    /// Select an existing half-open range on one one-based logical line.
+    pub fn focus_text_range(&mut self, id: Id, line: usize, start: usize, end: usize) -> bool {
+        if self.popup.is_some()
+            || !self.node(id).is_some_and(|n| n.w.interactive())
+            || self.focus.and_then(|key| self.states.get(&key))
+                .and_then(|state| state.editor.as_ref())
+                .is_some_and(|editor| !editor.preedit.is_empty())
+        {
+            return false;
+        }
+        let (Some(line), Some(start), Some(end)) =
+            (line.checked_sub(1), start.checked_sub(1), end.checked_sub(1)) else { return false };
+        let Some(editor) = self.states.get_mut(&id).and_then(|state| state.editor.as_mut()) else {
+            return false;
+        };
+        if !editor.select_columns(&mut self.fonts, line, start, end) {
+            return false;
         }
         self.focus_widget(id);
         true
@@ -3021,7 +3043,7 @@ impl Ui {
                         }
                     }
                 }
-                let role = if *style == ButtonStyle::Text {
+                let role = if *style == ButtonStyle::Text || r.h < 36. {
                     TypeRole::Body
                 } else {
                     TypeRole::Value
@@ -3102,6 +3124,9 @@ impl Ui {
                     if let Some((a, z)) = e.editor.selection_bounds() {
                         e.editor.with_buffer(|buffer| {
                             for run in buffer.layout_runs() {
+                                if run.line_i < a.line || run.line_i > z.line {
+                                    continue;
+                                }
                                 for (x, width) in run.highlight(a, z) {
                                     scene.rect(
                                         Rect::new(
