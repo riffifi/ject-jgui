@@ -67,10 +67,16 @@ export fn password(id, label_text, initial = "", on_change = nil)
     return {kind: "password", id: id, label: label_text, value: initial, on_change: on_change}
 end
 
-export fn multiline(id, label_text, initial = "", on_change = nil, buffer_key = nil)
+export fn multiline(id, label_text, initial = "", on_change = nil, buffer_key = nil, highlights = nil, syntax = nil)
     let widget = {kind: "multiline", id: id, label: label_text, value: initial, on_change: on_change}
     if buffer_key != nil
         widget.buffer_key = buffer_key
+    end
+    if highlights != nil
+        widget.highlights = highlights
+    end
+    if syntax != nil
+        widget.syntax = syntax
     end
     return widget
 end
