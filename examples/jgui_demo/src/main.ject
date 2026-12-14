@@ -1,0 +1,50 @@
+import "jgui" as gui
+import "system" as system
+
+fn view(state)
+    return [
+        gui.heading("Counter"),
+        gui.label("A small reactive Ject app"),
+        gui.text_input("name", "Name", ""),
+        gui.label("Hello " + state.name + "."),
+        gui.output("output", "Output", "Count: " + state.count, 128),
+        gui.row([
+            gui.button("increment", "Add one"),
+            gui.button("reset", "Reset"),
+            gui.button("close", "Close", true)
+        ])
+    ]
+end
+
+fn update(event)
+    if event.id == "increment"
+        return {set: {count: event.values.count + 1}}
+    elseif event.id == "reset"
+        return {set: {count: 0}}
+    end
+end
+
+let initial = {count: 0, name: ""}
+let args = system.args()
+if len(args) == 1 and args[0] == "--smoke"
+    let app = gui.application("Counter", view, update, state=initial, theme="metro-dark")
+    let result = gui.replay(app, [
+        {kind: "change", id: "name", value: "Лев"},
+        {kind: "click", id: "increment", value: true},
+        {kind: "click", id: "reset", value: true},
+        {kind: "click", id: "increment", value: true},
+        {kind: "click", id: "increment", value: true},
+        {kind: "click", id: "close", value: true},
+        {kind: "click", id: "reset", value: true}
+    ])
+    assert(result.values.name == "Лев")
+    assert(result.values.count == 2)
+    assert(result.widgets[3].text == "Hello Лев.")
+    assert(result.widgets[4].value == "Count: 2")
+    assert(result.widgets[4].read_only)
+    assert(result.closed)
+    print "JGUI counter smoke passed"
+else
+    assert(len(args) == 0, "usage: ject run -- [--smoke]")
+    gui.app("JGUI Counter", view, update, state=initial, theme="metro-dark")
+end
