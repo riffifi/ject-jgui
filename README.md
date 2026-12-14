@@ -93,6 +93,25 @@ Both settings require an app event handler. Use `gui.replay` with
 to verify app behavior without opening a window. A close guard does not protect
 against force-quits or process crashes.
 
+## Editor focus and line navigation
+
+Return `{focus: "search"}` from an event handler to focus a text input, or
+`{focus: {id: "source", line: 42}}` to focus a multiline editor and move its
+caret to the start of a line. Line numbers start at 1 and count logical lines,
+not display rows. The request runs once, after any state changes are rendered,
+so the same action can reveal an editor and move its caret there:
+
+```ject
+return {set: {show_editor: true}, focus: {id: "source", line: 42}}
+```
+
+Navigation does not change the document, emit a change event, or clear undo.
+A jump clears the current selection. Missing, hidden, disabled, or non-text
+targets are ignored, as are invalid or out-of-range line numbers. Input method
+composition takes precedence. Keep the editor visible in its app layout;
+this scrolls the text buffer, not the surrounding page. Headless `gui.replay`
+does not simulate widget focus or the caret.
+
 ## Headless tests
 
 ```ject
