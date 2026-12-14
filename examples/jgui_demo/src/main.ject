@@ -50,6 +50,43 @@ fn picker_update(event)
     end
 end
 
+fn runner_view(state)
+    return [
+        gui.heading("Ject runner"),
+        gui.label(state.path),
+        gui.label("Only run files you trust. Run is not a sandbox."),
+        gui.row([gui.button("run", "Run (F5)"), gui.button("check", "Check"), gui.button("stop", "Stop")]),
+        gui.label(state.status),
+        gui.output("runner_output", "Output", state.text, 220),
+        gui.button("close", "Close", true)
+    ]
+end
+
+fn runner_update(event)
+    if event.kind == "runner"
+        let status = event.id + ": " + event.value.status
+        let text = event.value.stdout
+        if event.value.stderr != ""
+            text = text + "\n[stderr]\n" + event.value.stderr
+        end
+        if event.value.message != nil
+            text = text + "\n" + event.value.message
+        end
+        if event.value.truncated
+            status = status + " (output truncated)"
+        end
+        return {set: {status: status, text: text}}
+    end
+    if event.kind != "click" and event.kind != "shortcut"
+        return nil
+    end
+    if event.id == "run" or event.id == "check"
+        return {runner: {kind: event.id, id: event.id, path: event.values.path}, set: {status: "Working…", text: ""}}
+    elseif event.id == "stop"
+        return {runner: {kind: "stop"}}
+    end
+end
+
 let initial = {count: 0, name: ""}
 let args = system.args()
 if len(args) == 1 and args[0] == "--smoke"
@@ -70,9 +107,13 @@ if len(args) == 1 and args[0] == "--smoke"
     assert(result.widgets[4].read_only)
     assert(result.closed)
     print "JGUI counter smoke passed"
+elseif len(args) == 3 and args[0] == "--runner"
+    gui.app("JGUI Ject Runner", runner_view, runner_update,
+        state={status: "Ready.", text: "", path: args[2]}, theme="metro-dark",
+        shortcuts={"F5": "run"}, runner_executable=args[1])
 elseif len(args) == 1 and args[0] == "--picker"
     gui.app("JGUI File Picker", picker_view, picker_update, state={status: "Ready."}, theme="metro-dark")
 else
-    assert(len(args) == 0, "usage: ject run -- [--smoke|--picker]")
+    assert(len(args) == 0, "usage: ject run -- [--smoke|--picker|--runner /absolute/ject /absolute/file.ject]")
     gui.app("JGUI Counter", view, update, state=initial, theme="metro-dark")
 end

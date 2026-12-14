@@ -253,3 +253,27 @@ let pick_doc = gui.document("File picker", [
 let pick_action = gui.dispatch(pick_doc, "save", "click", true)
 assert(pick_action.dialog.id == "save_source")
 assert(pick_action.dialog.kind == "save" and pick_action.dialog.name == "untitled.ject")
+
+fn buffer_view(state)
+    return [
+        gui.multiline("source", "Source", "", buffer_key=state.document),
+        gui.button("switch", "Open")
+    ]
+end
+fn buffer_update(event)
+    if event.id == "switch"
+        return {set: {document: "second", source: "same text"}, focus: "source"}
+    end
+end
+let buffers = gui.application("Editor", buffer_view, buffer_update,
+    state={document: "first", source: "same text"})
+let switched = gui.replay(buffers, [{kind: "click", id: "switch"}])
+assert(switched.widgets[0].id == "source" and switched.widgets[0].buffer_key == "second")
+assert(switched.values.source == "same text")
+let invalid_buffer_rejected = false
+try
+    gui.replay(gui.application("Invalid", buffer_view, buffer_update, state={document: 1}))
+catch
+    invalid_buffer_rejected = true
+end
+assert(invalid_buffer_rejected, "buffer identity must be a string")

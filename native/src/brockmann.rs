@@ -2,7 +2,7 @@
 //! the native boundary; Ject callbacks run synchronously on the interpreter thread.
 use crate::{
     document::{children, find_widget, text},
-    picker::Picker, theme, Session,
+    picker::Picker, runner::Runner, theme, Session,
 };
 use ::brockmann::{
     layout::Layout,
@@ -39,7 +39,13 @@ impl View {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .unwrap_or_else(|| format!("@jgui:{path}"));
-        let id = Id::from(name.as_str());
+        // The public ID still owns Ject state and event routing. Changing
+        // buffer identity mounts a fresh native editor even if text is equal.
+        let id = if let Some(key) = node.get("buffer_key").and_then(Value::as_str) {
+            Id::from(format!("@jgui:buffer:{}:{name}{key}", name.len()).as_str())
+        } else {
+            Id::from(name.as_str())
+        };
         if id.0 == 0 || !self.generated.insert(id) {
             return Err(format!("widget key collision at '{name}'"));
         }
@@ -420,6 +426,7 @@ struct App {
     title: String,
     close: bool,
     picker: Picker,
+    runner: Runner,
 }
 fn shortcut_chord(key: &Key, m: Modifiers, macos: bool) -> Option<String> {
     if m.alt {
@@ -451,11 +458,13 @@ impl Application for App {
         ));
     }
     fn connected(&mut self, input: InputSender) {
-        self.picker.connected(input);
+        self.picker.connected(input.clone());
+        self.runner.connected(input);
     }
     fn update(&mut self, _ui: &mut Ui) {
         let mut session = self.session.borrow_mut();
         let request = session.output.dialog.take();
+        let run = session.output.run.take();
         if self.close || session.output.error.is_some() {
             return;
         }
@@ -469,6 +478,19 @@ impl Application for App {
             if let Some(request) = request {
                 if let Some((id, value)) = self.picker.start(request) {
                     self.close |= session.safe_app_event_value("dialog", &id, value);
+                }
+            }
+        }
+        if let Some((id, value)) = self.runner.poll() {
+            if !self.close {
+                self.close |= session.safe_app_event_value("runner", &id, value);
+            }
+        }
+        if let Some(action) = run {
+            if !self.close && session.on_event.is_some() {
+                let executable = session.document.get("runner_executable").and_then(Value::as_str);
+                if let Some((id, value)) = self.runner.apply(action, executable) {
+                    self.close |= session.safe_app_event_value("runner", &id, value);
                 }
             }
         }
@@ -534,8 +556,7 @@ impl Application for App {
         if !self.close && session.output.error.is_none()
             && find_widget(&session.widgets, &request.id).is_some()
         {
-            let id = Id::from(request.id.as_str());
-            if self.view.ids.get(&id) == Some(&request.id) {
+            if let Some((&id, _)) = self.view.ids.iter().find(|(_, name)| *name == &request.id) {
                 ui.focus_text(id, request.line);
             }
         }
@@ -617,7 +638,7 @@ pub(crate) fn run(session: Session) -> Result<Value, String> {
         session: Rc::clone(&session),
         view: View::new(),
         title,
-        close: false, picker: Picker::default(),
+        close: false, picker: Picker::default(), runner: Runner::default(),
     })
     .map_err(|e| format!("window failed: {e}"))?;
     let session = session.borrow();
@@ -702,6 +723,14 @@ mod tests {
                 }
                 json!(widgets)
             }
+            7 => json!([
+                {"kind":"multiline","id":"source","value":"λ", "buffer_key":args[0]["document"]}
+            ]),
+            8 if args[0]["kind"] == "shortcut" => json!({
+                "set":{"document":"second"}, "focus":{"id":"source","line":1}
+            }),
+            6 if args[0]["kind"] == "runner" => json!({"set":{"result":args[0]["value"]}}),
+            6 => json!({"runner":{"kind":"check","id":"check","path":"/tmp/input.ject"}}),
             5 => match args[0]["id"].as_str() {
                 Some("open") => json!({"set":{"show":true},"focus":{"id":"source","line":2.0}}),
                 Some("jump") => json!({"focus":{"id":"source","line":3}}),
@@ -728,7 +757,7 @@ mod tests {
             session: Rc::clone(&session),
             view: View::new(),
             title: "Test".into(),
-            close: false, picker: Picker::default(),
+            close: false, picker: Picker::default(), runner: Runner::default(),
         };
         let mut ui = Ui::new(theme::named("metro-dark"));
         assert!(!app.close_requested(&mut ui));
@@ -738,6 +767,116 @@ mod tests {
         assert_eq!(session.borrow().output.values["count"], json!(1));
         assert!(app.close_requested(&mut ui));
         assert!(app.should_close());
+    }
+
+    #[test]
+    fn runner_only_dispatches_after_explicit_ui_activation() {
+        let host = ject_native::HostV1 {
+            call_callback: mock_callback,
+            free_buffer: ject_native::free_buffer,
+        };
+        let doc = json!({
+            "widgets":[{"kind":"text_input","id":"source","value":""}],
+            "on_event":ject_native::callback(6),"shortcuts":{"F5":"check"},
+            "confirm_close":true
+        });
+        let session = Rc::new(RefCell::new(Session::new(doc.as_object().unwrap().clone(), &host).unwrap()));
+        let mut app = App {
+            session: Rc::clone(&session), view: View::new(), title: "Test".into(),
+            close: false, picker: Picker::default(), runner: Runner::default(),
+        };
+        let mut ui = Ui::new(theme::named("metro-dark"));
+        app.update(&mut ui);
+        assert!(session.borrow().output.values.get("result").is_none());
+        session.borrow_mut().event("source", "change", json!("not a launch")).unwrap();
+        app.update(&mut ui);
+        assert!(session.borrow().output.values.get("result").is_none());
+        assert!(!app.close_requested(&mut ui));
+        app.update(&mut ui);
+        assert!(session.borrow().output.values.get("result").is_none());
+        assert!(app.shortcut(&Key::F5, Modifiers::default(), true, &mut ui));
+        app.update(&mut ui);
+        assert!(session.borrow().output.values.get("result").is_none());
+        assert!(app.shortcut(&Key::F5, Modifiers::default(), false, &mut ui));
+        app.update(&mut ui);
+        assert_eq!(session.borrow().output.values["result"]["status"], "error");
+        assert_eq!(session.borrow().output.values["result"]["message"], "No trusted Ject executable configured");
+    }
+
+    #[test]
+    fn opening_equal_text_resets_undo_without_changing_the_public_editor_id() {
+        use ::brockmann::ui::Input;
+
+        let host = ject_native::HostV1 {
+            call_callback: mock_callback,
+            free_buffer: ject_native::free_buffer,
+        };
+        let doc = json!({
+            "widgets":[], "state":{"document":"first"}, "view":ject_native::callback(7),
+            "on_event":ject_native::callback(8), "shortcuts":{"F5":"new_buffer"}
+        });
+        let session = Rc::new(RefCell::new(Session::new(doc.as_object().unwrap().clone(), &host).unwrap()));
+        let mut app = App {
+            session: Rc::clone(&session), view: View::new(), title: "Test".into(),
+            close: false, picker: Picker::default(), runner: Runner::default(),
+        };
+        let mut ui = Ui::new(theme::named("metro-dark"));
+        let viewport = Rect::new(0., 0., 680., 560.);
+        let rebuild = |app: &mut App, ui: &mut Ui| {
+            ui.reconcile(app.view(viewport), viewport);
+            app.after_reconcile(ui);
+        };
+        let native_id = |app: &App| *app.view.ids.iter().find(|(_, name)| *name == "source").unwrap().0;
+        let deliver = |app: &mut App, ui: &mut Ui| {
+            let events = ui.drain_events().collect::<Vec<_>>();
+            for event in events {
+                app.event(event, ui);
+            }
+        };
+        let modifiers = if cfg!(target_os = "macos") {
+            Modifiers { command: true, ..Modifiers::default() }
+        } else {
+            Modifiers { control: true, ..Modifiers::default() }
+        };
+        let undo = |ui: &mut Ui| ui.input(Input::Key {
+            key: Key::Character("z".into()), modifiers,
+        });
+
+        rebuild(&mut app, &mut ui);
+        let first = native_id(&app);
+        assert!(ui.focus_text(first, Some(1)));
+        ui.input(Input::Text("!".into()));
+        deliver(&mut app, &mut ui);
+        rebuild(&mut app, &mut ui);
+        assert_eq!(native_id(&app), first);
+        assert_eq!(session.borrow().output.values["source"], "!λ");
+        undo(&mut ui);
+        deliver(&mut app, &mut ui);
+        rebuild(&mut app, &mut ui);
+        assert_eq!(session.borrow().output.values["source"], "λ");
+        ui.input(Input::Text("!".into()));
+        deliver(&mut app, &mut ui);
+        rebuild(&mut app, &mut ui);
+        assert_eq!(session.borrow().output.values["source"], "!λ");
+
+        // The second document's text is identical to the current editor.
+        assert!(app.shortcut(&Key::F5, Modifiers::default(), false, &mut ui));
+        rebuild(&mut app, &mut ui);
+        assert_ne!(native_id(&app), first);
+        assert!(ui.widget_geometry(first).is_none());
+        assert!(ui.text_focused(), "public ID targets the new native editor");
+        assert_eq!(ui.drain_events().count(), 0, "opening is not editing");
+        undo(&mut ui);
+        assert_eq!(ui.drain_events().count(), 0, "old undo history is gone");
+        assert_eq!(session.borrow().output.values["source"], "!λ");
+
+        ui.input(Input::Text("?".into()));
+        deliver(&mut app, &mut ui);
+        rebuild(&mut app, &mut ui);
+        assert_eq!(session.borrow().output.values["source"], "?!λ");
+        undo(&mut ui);
+        deliver(&mut app, &mut ui);
+        assert_eq!(session.borrow().output.values["source"], "!λ");
     }
 
     #[test]
@@ -753,7 +892,7 @@ mod tests {
             Session::new(doc.as_object().unwrap().clone(), &host).unwrap(),
         ));
         let mut app = App {
-            session: Rc::clone(&session), view: View::new(), title: "Test".into(), close: false, picker: Picker::default(),
+            session: Rc::clone(&session), view: View::new(), title: "Test".into(), close: false, picker: Picker::default(), runner: Runner::default(),
         };
         let mut ui = Ui::new(theme::named("metro-dark"));
         let viewport = Rect::new(0., 0., 680., 560.);
@@ -850,7 +989,7 @@ mod tests {
             session: Rc::clone(&session),
             view: View::new(),
             title: "Counter".into(),
-            close: false, picker: Picker::default(),
+            close: false, picker: Picker::default(), runner: Runner::default(),
         };
         let mut ui = Ui::new(theme::named("metro-dark"));
         let viewport = Rect::new(0., 0., 680., 560.);

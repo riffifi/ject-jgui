@@ -67,8 +67,12 @@ export fn password(id, label_text, initial = "", on_change = nil)
     return {kind: "password", id: id, label: label_text, value: initial, on_change: on_change}
 end
 
-export fn multiline(id, label_text, initial = "", on_change = nil)
-    return {kind: "multiline", id: id, label: label_text, value: initial, on_change: on_change}
+export fn multiline(id, label_text, initial = "", on_change = nil, buffer_key = nil)
+    let widget = {kind: "multiline", id: id, label: label_text, value: initial, on_change: on_change}
+    if buffer_key != nil
+        widget.buffer_key = buffer_key
+    end
+    return widget
 end
 
 # Selectable, monospaced output. Update it through application state, not input events.
@@ -177,17 +181,18 @@ end
 # A view returns ordinary widgets from the current state. It runs initially and
 # after each event, so conditionals and comprehensions work like normal Ject.
 # Handle events in one stable function instead of installing callbacks per render.
-export fn application(title, view, on_event = nil, state = {}, width = 680, height = 560, theme = "linen", confirm_close = false, shortcuts = {})
+export fn application(title, view, on_event = nil, state = {}, width = 680, height = 560, theme = "linen", confirm_close = false, shortcuts = {}, runner_executable = nil)
     let app = document(title, [], width, height, state, theme)
     app.view = view
     app.on_event = on_event
     app.confirm_close = confirm_close
     app.shortcuts = shortcuts
+    app.runner_executable = runner_executable
     return app
 end
 
-export fn app(title, view, on_event = nil, state = {}, width = 680, height = 560, theme = "linen", confirm_close = false, shortcuts = {})
-    return show(application(title, view, on_event, state, width, height, theme, confirm_close, shortcuts))
+export fn app(title, view, on_event = nil, state = {}, width = 680, height = 560, theme = "linen", confirm_close = false, shortcuts = {}, runner_executable = nil)
+    return show(application(title, view, on_event, state, width, height, theme, confirm_close, shortcuts, runner_executable))
 end
 
 # Run the real application event/state/view pipeline without opening a window.

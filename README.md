@@ -200,6 +200,58 @@ clipboard, undo/redo, reduced-motion behavior and the accessibility bridge.
 The adapter has been exercised on Linux; cross-platform interaction and native
 screen-reader testing remain open. Embedded fonts have a finite character set.
 
+## Switching editor documents
+
+Use `gui.multiline("source", "Source", buffer_key=state.document_generation)`
+to keep the same public widget ID and replace the native editor when your app
+opens or creates another document. Use a new nonempty generation string
+(up to 128 UTF-8 bytes) for each Open, New or full reload; keep it unchanged
+for typing, saving and ordinary view updates.
+
+Set the new buffer key and the replacement editor text in the same `set`
+action. Use `focus: "source"` (or its line form) if the new editor should take
+focus. Changing the key starts with empty undo/redo history, selection and
+scroll state, even if the buffer text is identical. It does not emit a text
+change or write files. Omit the key to keep the default behavior.
+
+## Running and checking a saved Ject file (Linux)
+
+An application can opt in with `runner_executable="/absolute/path/to/ject"`.
+Set this to a **trusted installed Ject executable**, not a path from an opened
+file or project. The callback may return one of these actions on a button
+click or a declared shortcut:
+
+```ject
+return {runner: {kind: "run", id: "run_source", path: saved_path}}
+return {runner: {kind: "check", id: "check_source", path: saved_path}}
+return {runner: {kind: "stop"}}
+```
+
+The path must be absolute and resolve to an existing regular `.ject` file.
+Only explicit actions launch a command; opening and editing a file do not.
+The worker uses the file's parent as the working directory. It starts Ject
+directly with the filename (Run) or `--check` and the filename (Check), with
+stdin closed. Check does not run the script. Run is **not a sandbox**:
+the code runs with your permissions and inherits your environment. Use Run
+only for files you trust. Stop, timeout and window close clean up the direct
+process and its normal process group, not separate sessions or services.
+
+The app receives a `runner` event with the request ID and a value containing
+`status`, `code`, `stdout`, `stderr`, `truncated` and `message`. Statuses
+are `ok`, `failed`, `cancelled`, `timeout`, `busy` and `error`. Only one
+command runs at a time; it times out after 10 seconds. Each stream retains
+its first 64 KiB, decoded as UTF-8 with replacement for invalid bytes. Output
+arrives at completion, not as an interactive terminal. The toolkit keeps
+worker results and Ject callbacks on separate threads; no command is started
+by headless event replay.
+
+Try the GUI demo from `examples/jgui_demo`:
+
+```sh
+ject install --locked
+ject run -- --runner /absolute/path/to/ject /absolute/path/to/your-file.ject
+```
+
 ## Developing
 
 Run `ject test` in this directory. From a fresh clone, try the example with:
