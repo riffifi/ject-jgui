@@ -214,6 +214,26 @@ focus. Changing the key starts with empty undo/redo history, selection and
 scroll state, even if the buffer text is identical. It does not emit a text
 change or write files. Omit the key to keep the default behavior.
 
+## Source highlighting
+
+Use `gui.multiline("source", "Ject source", syntax="ject")` for live
+lexical color on keywords, strings, numbers, and comments. The coloring
+handles incomplete source without attempting to lint or run it. An
+interpolated literal uses its string color throughout. Try the editable
+`ject run -- --syntax` demo from `examples/jgui_demo`.
+
+![JGUI code highlighting rendered offscreen](docs/jgui-syntax.png)
+
+For custom highlighting pass
+`highlights={text: state.source, spans: [{line: 1, start_byte: 0, end_byte: 3, kind: "keyword"}]}`.
+Use 1-based lines and zero-based, half-open UTF-8 byte offsets within each line.
+Kinds are `keyword`, `string`, `number`, and `comment`. An explicit
+snapshot takes precedence over built-in syntax. Invalid, stale, overlapping
+or out-of-range spans are ignored as a batch. For predictable costs, this
+feature accepts LF text up to 128 KiB and up to 4,096 nonempty spans; everything
+else displays as ordinary editable text. Color is applied when painting
+glyphs, so it does not affect the cursor, selection or undo.
+
 ## Running and checking a saved Ject file (Linux)
 
 An application can opt in with `runner_executable="/absolute/path/to/ject"`.
