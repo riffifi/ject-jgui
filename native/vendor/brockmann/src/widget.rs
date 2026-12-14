@@ -204,6 +204,8 @@ pub struct Widget {
     pub toolbar_icon_only: bool,
     pub fill_y: bool,
     pub editor_gutter: bool,
+    pub code_editing: bool,
+    pub tab_navigation: bool,
     pub rule: bool,
     pub source_spans: std::sync::Arc<[SourceSpan]>,
     /// Optional domain-specific numeric readout.
@@ -237,6 +239,8 @@ impl Widget {
             toolbar_icon_only: false,
             fill_y: false,
             editor_gutter: false,
+            code_editing: false,
+            tab_navigation: false,
             rule: false,
             source_spans: std::sync::Arc::default(),
             format_value: None,

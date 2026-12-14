@@ -52,6 +52,13 @@ pub struct TextEditor {
     pub multiline: bool,
 }
 impl TextEditor {
+    pub const SOURCE_INDENT_WIDTH: u16 = 4;
+
+    pub fn set_source_mode(&mut self, source: bool) {
+        let width = if source { Self::SOURCE_INDENT_WIDTH } else { 8 };
+        self.editor.with_buffer_mut(|b| b.set_tab_width(width));
+    }
+
     pub fn new(fonts: &mut FontSystem, text: &str, multiline: bool) -> Self {
         let mut b = Buffer::new(fonts, Metrics::new(14., if multiline { 22. } else { 20. }));
         b.set_wrap(cosmic_text::Wrap::None);
@@ -134,6 +141,78 @@ impl TextEditor {
         self.editor.shape_as_needed(fonts, false);
         self.preedit.clear();
     }
+    pub fn newline_like_source(&mut self, fonts: &mut FontSystem, now: f64) {
+        let start = self.editor.selection_bounds().map(|(start, _)| start).unwrap_or_else(|| self.editor.cursor());
+        let indent = self.editor.with_buffer(|buffer| {
+            let prefix = buffer.lines.get(start.line).and_then(|line| line.text().get(..start.index)).unwrap_or("");
+            prefix.bytes().take_while(|&b| b == b' ' || b == b'\t').map(char::from).collect::<String>()
+        });
+        self.checkpoint(now, false);
+        self.editor.insert_string(&format!("\n{indent}"), None);
+        self.last_edit = f64::NEG_INFINITY;
+        self.editor.shape_as_needed(fonts, false);
+    }
+
+    pub fn source_tab(&mut self, fonts: &mut FontSystem, reverse: bool, now: f64) {
+        const STEP: usize = TextEditor::SOURCE_INDENT_WIDTH as usize;
+        let bounds = self.editor.selection_bounds()
+            .filter(|(start, end)| (start.line, start.index) != (end.line, end.index));
+        let cursor = self.editor.cursor();
+        if bounds.is_none() && !reverse {
+            let column = self.editor.with_buffer(|buffer| {
+                let prefix = buffer.lines.get(cursor.line).and_then(|line| line.text().get(..cursor.index)).unwrap_or("");
+                prefix.chars().fold(0, |col, ch| if ch == '\t' { col + STEP - col % STEP } else { col + 1 })
+            });
+            self.checkpoint(now, false);
+            self.editor.insert_string(&" ".repeat(STEP - column % STEP), None);
+            self.last_edit = f64::NEG_INFINITY;
+            self.editor.shape_as_needed(fonts, false);
+            return;
+        }
+
+        let mut edited = self.snapshot();
+        let (start, end) = bounds.unwrap_or((cursor, cursor));
+        let end_line = if end.line > start.line && end.index == 0 { end.line - 1 } else { end.line };
+        let mut changed = false;
+        let mut text = String::new();
+        for (index, line) in edited.text.split('\n').enumerate() {
+            if index != 0 { text.push('\n'); }
+            if index < start.line || index > end_line {
+                text.push_str(line);
+                continue;
+            }
+            if reverse {
+                let remove = if line.starts_with('\t') { 1 } else {
+                    line.bytes().take(STEP).take_while(|b| *b == b' ').count()
+                };
+                if remove != 0 {
+                    changed = true;
+                    if edited.cursor.line == index {
+                        edited.cursor.index = edited.cursor.index.saturating_sub(remove);
+                    }
+                    if let Selection::Normal(pos) | Selection::Line(pos) | Selection::Word(pos) = &mut edited.selection {
+                        if pos.line == index { pos.index = pos.index.saturating_sub(remove); }
+                    }
+                }
+                text.push_str(&line[remove..]);
+            } else {
+                changed = true;
+                text.push_str("    ");
+                text.push_str(line);
+                if edited.cursor.line == index { edited.cursor.index += STEP; }
+                if let Selection::Normal(pos) | Selection::Line(pos) | Selection::Word(pos) = &mut edited.selection {
+                    if pos.line == index { pos.index += STEP; }
+                }
+            }
+        }
+        if changed {
+            self.checkpoint(now, false);
+            edited.text = text;
+            self.restore(fonts, edited);
+            self.last_edit = f64::NEG_INFINITY;
+        }
+    }
+
     /// Move to the first character of an existing zero-based logical line.
     /// This is navigation, not an edit or a history reset.
     pub fn jump_to_line(&mut self, fonts: &mut FontSystem, line: usize) -> bool {
