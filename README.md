@@ -63,6 +63,36 @@ view is rejected, preventing callback handles accumulating on each rebuild.
 Handlers run on the interpreter thread and should finish promptly. Background
 Ject jobs are not implemented yet.
 
+## Window close and keyboard commands
+
+Reactive apps can opt in without changing existing widgets:
+
+```ject
+gui.app("Editor", view, update,
+    state={dirty: false, ask_to_close: false},
+    confirm_close=true,
+    shortcuts={"Primary+S": "save", "Primary+Shift+S": "save_as", "F5": "run"})
+```
+
+- With `confirm_close=true`, the window manager and buttons marked to close
+  send `{kind: "close-request", id: "window", value: nil, values: ...}` to
+  `update`. Return `{close: true}` to approve. Returning nil keeps the window
+  open; return `{set: {ask_to_close: true}}` to show a confirmation in the view.
+  An explicit `{close: true}` from a later Save/Discard action bypasses the guard.
+  Only close after a save succeeds. If the guard throws, JGUI keeps the last
+  valid window state, but it does not roll back side effects from your callback.
+- Shortcuts send `{kind: "shortcut", id: "save", value: nil, values: ...}`, using
+  the command ID you declare. Bindings are `Primary+A` through `Primary+Z`,
+  optionally with `Shift` as shown, or bare `F5`. Primary means Ctrl on
+  Linux/Windows and Command on macOS. A/C/V/X/Y/Z combinations stay reserved
+  for text editing. A held key does not repeat the command; an active IME
+  composition takes precedence. Unbound keys keep normal widget behavior.
+
+Both settings require an app event handler. Use `gui.replay` with
+`{kind: "close-request", id: "window"}` or `{kind: "shortcut", id: "save"}`
+to verify app behavior without opening a window. A close guard does not protect
+against force-quits or process crashes.
+
 ## Headless tests
 
 ```ject
