@@ -3,9 +3,9 @@ version = 3
 
 [[package]]
 name = "jgui"
-version = "0.6.0"
+version = "0.7.0"
 source = "path"
-checksum = "af68e84f4ce5d8bf436c6d498d70ad7e71c45f28936a8e841932df9b6dc246f1"
+checksum = "3ad8bd6a3244c44383c814fdd2f94d23fc5c9e82dbb930160aad003adab51c38"
 dependencies = []
 native = true
 

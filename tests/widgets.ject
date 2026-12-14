@@ -224,3 +224,22 @@ catch
     reserved_rejected = true
 end
 assert(reserved_rejected, "clipboard shortcuts cannot be overridden")
+
+fn diagnostic_view(state)
+    if state.show
+        return [gui.multiline("source", "Source", "first\nsecond")]
+    end
+    return [gui.button("error", "Go to line 2")]
+end
+fn diagnostic_update(_event)
+    return {set: {show: true}, focus: {id: "source", line: 2}}
+end
+let diagnostic = gui.application("Diagnostic", diagnostic_view, diagnostic_update,
+    state={show: false})
+let revealed = gui.replay(diagnostic, [{kind: "click", id: "error"}])
+assert(revealed.widgets[0].id == "source" and revealed.values.source == "first\nsecond")
+let focus_doc = gui.document("Focus", [
+    gui.button("error", "Go to line 2", on_click=diagnostic_update)
+])
+let focus_action = gui.dispatch(focus_doc, "error", "click", true)
+assert(focus_action.focus.id == "source" and focus_action.focus.line == 2)

@@ -504,6 +504,18 @@ impl Application for App {
             }
         }
     }
+    fn after_reconcile(&mut self, ui: &mut Ui) {
+        let mut session = self.session.borrow_mut();
+        let Some(request) = session.output.focus.take() else { return };
+        if !self.close && session.output.error.is_none()
+            && find_widget(&session.widgets, &request.id).is_some()
+        {
+            let id = Id::from(request.id.as_str());
+            if self.view.ids.get(&id) == Some(&request.id) {
+                ui.focus_text(id, request.line);
+            }
+        }
+    }
     fn event(&mut self, event: Event, _ui: &mut Ui) {
         let (id, kind, value) = match event {
             Event::Click(id) => (id, "click", Value::Bool(true)),
@@ -655,6 +667,22 @@ mod tests {
             3 if args[0]["kind"] == "close-request" && args[0]["values"]["count"] == 1 => {
                 json!({"close":true})
             }
+            4 => {
+                let mut widgets = vec![
+                    json!({"kind":"text_input","id":"query","value":""}),
+                    json!({"kind":"multiline","id":"disabled","enabled":false,"value":"locked"}),
+                    json!({"kind":"button","id":"other","text":"Other"}),
+                ];
+                if args[0]["show"] == true {
+                    widgets.push(json!({"kind":"multiline","id":"source","value":"αβ\nsecond\nthird","height":104}));
+                }
+                json!(widgets)
+            }
+            5 => match args[0]["id"].as_str() {
+                Some("open") => json!({"set":{"show":true},"focus":{"id":"source","line":2.0}}),
+                Some("jump") => json!({"focus":{"id":"source","line":3}}),
+                _ => Value::Null,
+            },
             _ => Value::Null,
         };
         ject_native::Buffer::from_vec(serde_json::to_vec(&json!({"ok":value})).unwrap())
@@ -686,6 +714,98 @@ mod tests {
         assert_eq!(session.borrow().output.values["count"], json!(1));
         assert!(app.close_requested(&mut ui));
         assert!(app.should_close());
+    }
+
+    #[test]
+    fn editor_focus_after_mount_and_jumps_preserve_text_and_undo() {
+        use ::brockmann::ui::Input;
+        let host = ject_native::HostV1 {
+            call_callback: mock_callback,
+            free_buffer: ject_native::free_buffer,
+        };
+        let doc = json!({"widgets":[],"state":{"show":false},"view":ject_native::callback(4),
+                         "on_event":ject_native::callback(5),"shortcuts":{"F5":"open","Primary+G":"jump"}});
+        let session = Rc::new(RefCell::new(
+            Session::new(doc.as_object().unwrap().clone(), &host).unwrap(),
+        ));
+        let mut app = App {
+            session: Rc::clone(&session), view: View::new(), title: "Test".into(), close: false,
+        };
+        let mut ui = Ui::new(theme::named("metro-dark"));
+        let viewport = Rect::new(0., 0., 680., 560.);
+        let rebuild = |app: &mut App, ui: &mut Ui| {
+            ui.reconcile(app.view(viewport), viewport);
+            app.after_reconcile(ui);
+        };
+        let deliver = |app: &mut App, ui: &mut Ui| {
+            let events = ui.drain_events().collect::<Vec<_>>();
+            for event in events {
+                app.event(event, ui);
+            }
+        };
+        let source = Id::from("source");
+        rebuild(&mut app, &mut ui);
+        assert!(ui.widget_geometry(source).is_none());
+        assert!(app.shortcut(&Key::F5, Modifiers::default(), false, &mut ui));
+        rebuild(&mut app, &mut ui);
+        assert!(ui.text_focused());
+        assert!(session.borrow().output.focus.is_none());
+        assert_eq!(session.borrow().output.values["source"], "αβ\nsecond\nthird");
+        assert_eq!(ui.drain_events().count(), 0, "moving the caret is not an edit");
+
+        ui.input(Input::Text("!".into()));
+        deliver(&mut app, &mut ui);
+        rebuild(&mut app, &mut ui);
+        assert_eq!(session.borrow().output.values["source"], "αβ\n!second\nthird");
+
+        let primary = if cfg!(target_os = "macos") {
+            Modifiers { command: true, ..Modifiers::default() }
+        } else {
+            Modifiers { control: true, ..Modifiers::default() }
+        };
+        assert!(app.shortcut(&Key::Character("g".into()), primary, false, &mut ui));
+        rebuild(&mut app, &mut ui);
+        for (id, line) in [("query", Some(1)), ("disabled", None), ("other", None),
+                           ("missing", None), ("source", Some(0)), ("source", Some(4))] {
+            assert!(!ui.focus_text(Id::from(id), line), "invalid target {id} {line:?}");
+        }
+        // Programmatic focus cannot steal the IME's active input.
+        ui.input(Input::ImePreedit("仮".into(), Some((0, 3))));
+        assert!(!ui.focus_text(Id::from("query"), None));
+        assert!(!ui.focus_text(source, Some(1)));
+        ui.input(Input::ImePreedit(String::new(), None));
+        ui.input(Input::Text("?".into()));
+        deliver(&mut app, &mut ui);
+        rebuild(&mut app, &mut ui);
+        assert_eq!(session.borrow().output.values["source"], "αβ\n!second\n?third");
+
+        for expected in ["αβ\n!second\nthird", "αβ\nsecond\nthird"] {
+            ui.input(Input::Key { key: Key::Character("z".into()), modifiers: primary });
+            deliver(&mut app, &mut ui);
+            rebuild(&mut app, &mut ui);
+            assert_eq!(session.borrow().output.values["source"], expected);
+        }
+    }
+
+    #[test]
+    fn line_jump_scrolls_a_long_buffer_to_show_the_caret() {
+        let text = (1..=90).map(|row| format!("line {row}")).collect::<Vec<_>>().join("\n");
+        let nodes = [json!({"kind":"multiline","id":"source","value":text,"height":120})];
+        let viewport = Rect::new(0., 0., 680., 560.);
+        let mut ui = Ui::new(theme::named("metro-dark"));
+        let tree = View::new().build(&nodes, &Map::new(), viewport).unwrap();
+        ui.reconcile(tree, viewport);
+        let id = Id::from("source");
+        let (bounds, _) = ui.widget_geometry(id).unwrap();
+        assert!(ui.focus_text(id, Some(90)));
+        let caret = ui.ime_cursor_rect().expect("target line should be shaped");
+        assert!(caret.y >= bounds.y && caret.y + caret.h <= bounds.y + bounds.h);
+        ui.input(::brockmann::ui::Input::Text("!".into()));
+        let mut events = ui.drain_events();
+        let Some(Event::Changed(_, UiValue::Text(edited))) = events.next() else {
+            panic!("typing should update the focused editor");
+        };
+        assert!(edited.ends_with("\n!line 90"));
     }
 
     #[test]

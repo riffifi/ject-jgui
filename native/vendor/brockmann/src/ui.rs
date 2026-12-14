@@ -855,6 +855,29 @@ impl Ui {
             self.update_focus_rect();
         }
     }
+    /// Focus a mounted input, optionally navigating to a one-based logical line.
+    /// Invalid targets leave the current focus and editor unchanged.
+    pub fn focus_text(&mut self, id: Id, line: Option<usize>) -> bool {
+        if self.popup.is_some()
+            || !self.node(id).is_some_and(|n| n.w.interactive())
+            || self.focus.and_then(|key| self.states.get(&key))
+                .and_then(|state| state.editor.as_ref())
+                .is_some_and(|editor| !editor.preedit.is_empty())
+        {
+            return false;
+        }
+        let Some(editor) = self.states.get_mut(&id).and_then(|state| state.editor.as_mut()) else {
+            return false;
+        };
+        if let Some(line) = line {
+            let Some(line) = line.checked_sub(1) else { return false };
+            if !editor.jump_to_line(&mut self.fonts, line) {
+                return false;
+            }
+        }
+        self.focus_widget(id);
+        true
+    }
     pub fn begin_midi_learn(&mut self, id: Id) {
         if !self
             .node(id)

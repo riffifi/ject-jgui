@@ -11,6 +11,7 @@ pub(crate) struct Output {
     values: Map<String, Value>,
     clicked: HashMap<String, bool>,
     error: Option<String>,
+    focus: Option<FocusRequest>,
 }
 
 /// A session owns state independently of windows and graphics devices.
@@ -157,12 +158,14 @@ impl Session {
 
     fn safe_app_event(&mut self, kind: &str, id: &str) -> bool {
         let previous = self.output.values.clone();
+        let pending_focus = self.output.focus.clone();
         match self.app_event(kind, id) {
             Ok(close) => close,
             Err(_) => {
                 // A failed guard must not destroy the live editor. Keep the
                 // previous valid view/state, without logging application data.
                 self.output.values = previous;
+                self.output.focus = pending_focus;
                 eprintln!("JGUI {kind} handler failed; window kept open");
                 false
             }
@@ -315,6 +318,21 @@ mod tests {
         assert!(close);
         assert_eq!(output.values["tempo"], json!(132));
         assert_eq!(output.values["status"], json!("rendered"));
+    }
+
+    #[test]
+    fn focus_actions_are_one_shot_requests_with_whole_positive_lines() {
+        let mut output = Output::default();
+        for invalid in [json!(""), json!(42), json!({"id":"source","line":0}),
+                        json!({"id":"source","line":1.5}), json!({"id":"source","line":4294967296u64}),
+                        json!({"id":"source","line":"1"}), json!({"line":3})] {
+            assert!(!merge_action(&json!({"focus":invalid}), &mut output));
+            assert!(output.focus.is_none(), "must reject {invalid}");
+        }
+        merge_action(&json!({"focus":"search"}), &mut output);
+        assert_eq!(output.focus.take(), Some(FocusRequest { id:"search".into(), line:None }));
+        merge_action(&json!({"focus":{"id":"source","line":3.0}}), &mut output);
+        assert_eq!(output.focus.take(), Some(FocusRequest { id:"source".into(), line:Some(3) }));
     }
 
     #[test]

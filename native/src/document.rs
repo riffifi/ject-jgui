@@ -49,6 +49,34 @@ pub(crate) fn emit_event(
     unsafe { ject_native::invoke_callback(host, callback, vec![event]) }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct FocusRequest {
+    pub id: String,
+    pub line: Option<usize>,
+}
+
+fn focus_request(value: &Value) -> Option<FocusRequest> {
+    let (id, line) = if let Some(id) = value.as_str() {
+        (id, None)
+    } else {
+        let request = value.as_object()?;
+        let id = request.get("id")?.as_str()?;
+        let line = match request.get("line") {
+            None => None,
+            Some(line) => {
+                let n = line.as_f64()?;
+                // Ject can encode whole numbers as JSON floats. Bound before casting.
+                if n.fract() != 0. || !(1. ..= f64::from(u32::MAX)).contains(&n) {
+                    return None;
+                }
+                Some(usize::try_from(n as u32).ok()?)
+            }
+        };
+        (id, line)
+    };
+    (!id.is_empty()).then(|| FocusRequest { id: id.into(), line })
+}
+
 pub(crate) fn merge_action(action: &Value, output: &mut Output) -> bool {
     let Some(action) = action.as_object() else {
         return false;
@@ -59,6 +87,9 @@ pub(crate) fn merge_action(action: &Value, output: &mut Output) -> bool {
         .and_then(Value::as_object)
     {
         output.values.extend(values.clone());
+    }
+    if let Some(request) = action.get("focus").and_then(focus_request) {
+        output.focus = Some(request);
     }
     action
         .get("close")
