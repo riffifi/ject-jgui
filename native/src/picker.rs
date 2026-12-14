@@ -9,6 +9,7 @@ use std::{
 pub(crate) struct Request {
     pub id: String,
     pub save: bool,
+    pub directory: bool,
     pub title: String,
     pub suggested_name: Option<String>,
 }
@@ -19,14 +20,16 @@ impl Request {
         if id.is_empty() || id.len() > 128 {
             return None;
         }
-        let save = match value.get("kind")?.as_str()? {
-            "open" => false,
-            "save" => true,
+        let (save, directory) = match value.get("kind")?.as_str()? {
+            "open" => (false, false),
+            "save" => (true, false),
+            "folder" => (false, true),
             _ => return None,
         };
         let title = match value.get("title") {
             Some(v) => v.as_str()?,
             None if save => "Save File",
+            None if directory => "Open Folder",
             None => "Open File",
         };
         if title.is_empty() || title.len() > 256 || title.chars().any(char::is_control) {
@@ -44,7 +47,7 @@ impl Request {
                 Some(name.to_owned())
             }
         };
-        Some(Self { id: id.into(), save, title: title.into(), suggested_name })
+        Some(Self { id: id.into(), save, directory, title: title.into(), suggested_name })
     }
 }
 
@@ -190,6 +193,9 @@ mod portal {
         let mut results = result_proxy.receive_signal("Response").await?;
         let chooser = Proxy::new(connection, service, DESKTOP, "org.freedesktop.portal.FileChooser").await?;
         let mut options = HashMap::from([("handle_token", Value::from(token)), ("modal", Value::from(true))]);
+        if request.directory {
+            options.insert("directory", Value::from(true));
+        }
         if let Some(name) = request.suggested_name.as_deref() {
             options.insert("current_name", Value::from(name));
         }
@@ -246,6 +252,7 @@ mod portal {
                 assert!(parent.is_empty());
                 assert!(bool::try_from(&options["modal"]).unwrap());
                 assert!(!options.contains_key("current_name"));
+                assert_eq!(options.get("directory").map(|v| bool::try_from(v).unwrap()), if title == "Folder" { Some(true) } else { None });
                 let success = title != "Cancel";
                 self.reply(header, conn, options, success).await
             }
@@ -288,8 +295,8 @@ mod portal {
                     .serve_at(DESKTOP, MockChooser).unwrap().build().await.unwrap();
                 let client = connection::Builder::authenticated_socket(client, guid).unwrap()
                     .p2p().unique_name(":1.56").unwrap().build().await.unwrap();
-                for (title, save) in [("Open", false), ("Cancel", false), ("Save", true)] {
-                    let request = Request { id: title.into(), title: title.into(), save,
+                for (title, save) in [("Open", false), ("Folder", false), ("Cancel", false), ("Save", true)] {
+                    let request = Request { id: title.into(), title: title.into(), save, directory: title == "Folder",
                         suggested_name: save.then(|| "Café.ject".into()) };
                     let result = future::race(
                         async { exchange(&client, ":1.55", &request).await.unwrap() },

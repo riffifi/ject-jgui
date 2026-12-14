@@ -75,7 +75,8 @@ impl View {
         if let Some(index) = fill_index {
             let fixed: f32 = children.iter().enumerate().filter(|(i, _)| *i != index)
                 .map(|(_, node)| node.size.height).sum();
-            children[index].size.height = (available - fixed - gap * children.len().saturating_sub(1) as f32).max(160.);
+            let remaining = (available - fixed - gap * children.len().saturating_sub(1) as f32).max(160.);
+            fit_height(&mut children[index], remaining);
         }
         self.drafts
             .retain(|name, _| self.ids.values().any(|id| id == name));
@@ -120,6 +121,28 @@ impl View {
             .or_else(|| node.get("value"))
             .unwrap_or(&Value::Null);
         let widget = match kind.as_str() {
+            "editor_split" => {
+                let entries = children(node);
+                let hide_rail = entries.len() < 2;
+                let horizontal = !hide_rail && width >= 660.;
+                let rail = 214.;
+                let gap = 18.;
+                let mut panes = Vec::new();
+                for (i, child) in entries.iter().enumerate() {
+                    let is_rail = !hide_rail && i == 0;
+                    let pane_width = if horizontal {
+                        if is_rail { rail } else { (width - rail - gap).max(1.) }
+                    } else { width };
+                    if let Some(mut widget) = self.node(child, values, &format!("{path}/{i}"), pane_width)? {
+                        if horizontal && is_rail {
+                            widget = widget.width(rail);
+                            widget.fill_y = true;
+                        }
+                        panes.push(widget);
+                    }
+                }
+                size_group(if horizontal { Widget::row(id, panes) } else { Widget::column(id, panes) }.gap(gap))
+            }
             "row" | "wrap" | "column" | "group" | "card" | "grid" | "scroll" | "collapsible" => {
                 let mut nested = Vec::new();
                 let open = *self
@@ -193,6 +216,10 @@ impl View {
                     group.children = rows;
                     group = group.gap(gap);
                 }
+                if kind == "row" && node["hug"] == true {
+                    let width: f32 = group.children.iter().map(|n| n.size.width.unwrap_or(n.size.height)).sum();
+                    group.size.width = Some(width + gap * group.children.len().saturating_sub(1) as f32);
+                }
                 size_group(group)
             }
             "heading" => Widget::label(id, title, TypeRole::Title),
@@ -221,7 +248,10 @@ impl View {
                 let width = ((title.chars().count() as f32 * 8.) + 24.).max(36.);
                 let mut button = Widget::button(id, title, style);
                 button.toolbar_icon = node["icon"].as_str().and_then(::brockmann::icons::ToolbarIcon::from_name);
-                if node["compact"] == true {
+                button.toolbar_icon_only = node["icon_only"] == true;
+                if button.toolbar_icon_only {
+                    button = button.height(30.).width(34.);
+                } else if node["compact"] == true {
                     let icon_width = if button.toolbar_icon.is_some() { 22. } else { 0. };
                     button = button.height(30.).width(width + icon_width);
                 } else if button.toolbar_icon.is_some() {
@@ -316,6 +346,8 @@ impl View {
         if let Some(tip) = node.get("tooltip").and_then(Value::as_str) {
             widget = widget.tooltip(tip);
         }
+        let mut widget = widget;
+        widget.fill_y = node["fill"] == true;
         Ok(Some(widget))
     }
 }
@@ -451,6 +483,27 @@ fn collect_parked(nodes: &[Value], parent_hidden: bool, out: &mut Vec<Id>) {
     }
 }
 
+fn fit_height(node: &mut Widget, height: f32) {
+    node.size.height = height;
+    match node.layout {
+        Layout::Horizontal { .. } => {
+            for child in node.children.iter_mut().filter(|n| n.fill_y) {
+                fit_height(child, height);
+            }
+        }
+        Layout::Vertical { gap, .. } => {
+            if let Some(index) = node.children.iter().position(|n| n.fill_y) {
+                let fixed: f32 = node.children.iter().enumerate().filter(|(i, _)| *i != index)
+                    .map(|(_, n)| n.size.height).sum();
+                let child_height = (height - fixed - gap * node.children.len().saturating_sub(1) as f32).max(160.);
+                fit_height(&mut node.children[index], child_height);
+                node.size.height = node.size.height.max(fixed + gap * node.children.len().saturating_sub(1) as f32 + child_height);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn size_group(mut group: Widget) -> Widget {
     let height = match group.layout {
         Layout::Horizontal { .. } => group
@@ -502,8 +555,8 @@ fn shortcut_chord(key: &Key, m: Modifiers, macos: bool) -> Option<String> {
     if *key == Key::F3 && !m.control && !m.command {
         return Some(if m.shift { "Shift+F3" } else { "F3" }.into());
     }
-    if *key == Key::F5 && !m.control && !m.command && !m.shift {
-        return Some("F5".into());
+    if matches!(key, Key::F5 | Key::F6) && !m.control && !m.command && !m.shift {
+        return Some(if *key == Key::F5 { "F5" } else { "F6" }.into());
     }
     let primary = if macos { m.command && !m.control } else { m.control && !m.command };
     if !primary {
@@ -1037,6 +1090,31 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn editor_split_reflows_and_preserves_editing_surface_when_narrow() {
+        let sidebar = json!({"kind":"column","children":[{"kind":"button","id":"files","text":"Files"}]});
+        let main = json!({"kind":"column","fill":true,"children":[
+            {"kind":"multiline","id":"source","value":"print 1", "fill":true},
+            {"kind":"button","id":"output","text":"Output"}
+        ]});
+        let nodes = [json!({"kind":"editor_split","fill":true,"children":[sidebar,main]})];
+        let mut view = View::new();
+        let mut ui = Ui::new(theme::named("studio"));
+        let wide = Rect::new(0., 0., 1000., 720.);
+        ui.reconcile(view.build(&nodes, &Map::new(), wide).unwrap(), wide);
+        let source = Id::from("source");
+        let files = Id::from("files");
+        let wide_source = ui.widget_geometry(source).unwrap().0;
+        let wide_files = ui.widget_geometry(files).unwrap().0;
+        assert!(wide_source.x >= wide_files.x + 212. && wide_source.h > 500.);
+        let narrow = Rect::new(0., 0., 600., 720.);
+        ui.reconcile(view.build(&nodes, &Map::new(), narrow).unwrap(), narrow);
+        let narrow_source = ui.widget_geometry(source).unwrap().0;
+        let narrow_files = ui.widget_geometry(files).unwrap().0;
+        assert!(narrow_source.y > narrow_files.bottom());
+        assert!(narrow_source.w > 530. && narrow_source.h > 450.);
     }
 
     #[test]
