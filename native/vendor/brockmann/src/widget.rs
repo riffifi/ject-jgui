@@ -197,6 +197,8 @@ pub struct Widget {
     pub disabled: bool,
     /// Skip value interpolation for real-time/hardware controlled values.
     pub animate_value: bool,
+    /// Multiline identities from the application root to park without rendering.
+    pub retained_editors: Vec<Id>,
     pub editor_gutter: bool,
     pub rule: bool,
     pub source_spans: std::sync::Arc<[SourceSpan]>,
@@ -226,6 +228,7 @@ impl Widget {
             bounds: None,
             disabled: false,
             animate_value: true,
+            retained_editors: Vec::new(),
             editor_gutter: false,
             rule: false,
             source_spans: std::sync::Arc::default(),

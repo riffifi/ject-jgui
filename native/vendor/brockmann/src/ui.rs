@@ -509,7 +509,8 @@ impl Ui {
         self.scroll.offset = 0.;
     }
     /// Diff keyed nodes; removing a key also releases focus and pointer capture.
-    pub fn reconcile(&mut self, root: Widget, viewport: Rect) {
+    pub fn reconcile(&mut self, mut root: Widget, viewport: Rect) {
+        let parked = std::mem::take(&mut root.retained_editors);
         self.viewport = viewport;
         let now = self.clock.now();
         let mut nodes = vec![];
@@ -720,7 +721,21 @@ impl Ui {
                 }
             }
         }
-        self.states.retain(|id, _| keys.contains(id));
+        self.states.retain(|id, state| {
+            if keys.contains(id) {
+                return true;
+            }
+            if !parked.iter().take(8).any(|saved| saved == id) {
+                return false;
+            }
+            let Some(editor) = state.editor.as_mut().filter(|editor| editor.multiline) else {
+                return false;
+            };
+            // Pending platform composition belongs to the old focus, not a tab.
+            editor.preedit.clear();
+            editor.preedit_cursor = None;
+            true
+        });
         self.nodes = nodes;
         if self
             .focus

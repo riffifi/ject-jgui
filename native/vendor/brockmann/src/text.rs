@@ -108,12 +108,17 @@ impl TextEditor {
     fn checkpoint(&mut self, now: f64, coalesce: bool) {
         if !coalesce || now - self.last_edit > 0.3 || !self.redo.is_empty() {
             self.undo.push(self.snapshot());
-            if self.undo.len() > 256 {
-                self.undo.remove(0);
-            }
+            Self::trim_history(&mut self.undo);
         }
         self.redo.clear();
         self.last_edit = now;
+    }
+    fn trim_history(stack: &mut Vec<Snapshot>) {
+        const MAX_BYTES: usize = 6 * 1024 * 1024;
+        let mut bytes: usize = stack.iter().map(|snapshot| snapshot.text.len()).sum();
+        while stack.len() > 1 && (stack.len() > 256 || bytes > MAX_BYTES) {
+            bytes -= stack.remove(0).text.len();
+        }
     }
     pub fn insert(&mut self, fonts: &mut FontSystem, text: &str, now: f64) {
         let text = if self.multiline {
@@ -212,6 +217,7 @@ impl TextEditor {
     pub fn undo(&mut self, fonts: &mut FontSystem) {
         if let Some(s) = self.undo.pop() {
             self.redo.push(self.snapshot());
+            Self::trim_history(&mut self.redo);
             self.restore(fonts, s);
             self.last_edit = f64::NEG_INFINITY;
         }
@@ -219,6 +225,7 @@ impl TextEditor {
     pub fn redo(&mut self, fonts: &mut FontSystem) {
         if let Some(s) = self.redo.pop() {
             self.undo.push(self.snapshot());
+            Self::trim_history(&mut self.undo);
             self.restore(fonts, s);
             self.last_edit = f64::NEG_INFINITY;
         }
