@@ -88,6 +88,9 @@ impl Session {
         let widget = find_widget(&self.widgets, id)
             .ok_or_else(|| format!("document has no widget with ID '{id}'"))?
             .clone();
+        if kind == "change" && widget["read_only"] == true {
+            return Err(format!("widget '{id}' is read-only"));
+        }
         if kind == "change" {
             self.output.values.insert(id.into(), value.clone());
         }
@@ -156,6 +159,9 @@ fn call(
                 "click" => "on_click",
                 _ => return Err("event kind must be 'change' or 'click'".into()),
             };
+            if kind == "change" && widget["read_only"] == true {
+                return Err(format!("widget '{id}' is read-only"));
+            }
             let mut values = initial_values(document);
             if kind == "change" {
                 values.insert(id.clone(), value.clone());

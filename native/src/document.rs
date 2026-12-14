@@ -318,6 +318,14 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.{key} must be a boolean"));
                 }
             }
+            if let Some(read_only) = widget.get("read_only") {
+                if kind != "multiline" || !read_only.is_boolean() {
+                    return Err(format!("{location}.read_only is a boolean for multiline widgets"));
+                }
+                if read_only == true && widget.get("on_change").is_some_and(|f| !f.is_null()) {
+                    return Err(format!("{location}: read-only multiline widgets cannot have an on_change handler"));
+                }
+            }
             let value_type = match kind {
                 "text_input" | "password" | "multiline" | "select" | "radio" => Some("string"),
                 "checkbox" | "toggle" => Some("boolean"),

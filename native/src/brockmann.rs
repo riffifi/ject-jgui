@@ -198,10 +198,11 @@ impl View {
             "text_input" | "multiline" => {
                 let mut input = Widget::input(id, title, value.as_str().unwrap_or(""));
                 if kind == "multiline" {
-                    if let Kind::Input { multiline, .. } = &mut input.kind {
+                    if let Kind::Input { multiline, read_only, .. } = &mut input.kind {
                         *multiline = true;
+                        *read_only = node["read_only"].as_bool().unwrap_or(false);
                     }
-                    input = input.height(160.);
+                    input = input.height(node["height"].as_f64().unwrap_or(160.).clamp(48., 4096.) as f32);
                 }
                 input
             }
@@ -732,4 +733,35 @@ mod tests {
         let panned = series_lines(&ui.scene());
         assert_ne!(zoomed, panned, "drag input should pan the plotted data");
     }
+    #[test]
+    fn output_is_selectable_but_ignores_editing_and_ime() {
+        use ::brockmann::ui::{Input, Key, Modifiers};
+        let nodes = json!([{
+            "kind":"multiline", "id":"terminal", "label":"Output",
+            "value":"first\nsecond", "height":224, "read_only":true,
+        }]);
+        let mut view = View::new();
+        let viewport = Rect::new(0., 0., 720., 560.);
+        let tree = view.build(nodes.as_array().unwrap(), &Map::new(), viewport).unwrap();
+        let mut ui = Ui::new(theme::named("metro-dark"));
+        ui.reconcile(tree, viewport);
+        ui.input(Input::Key { key: Key::Tab, modifiers: Modifiers::default() });
+        ui.input(Input::Text("typed".into()));
+        ui.input(Input::ImePreedit("preedit".into(), None));
+        ui.input(Input::ImeCommit("committed".into()));
+        for key in [Key::Backspace, Key::Delete, Key::Enter] {
+            ui.input(Input::Key { key, modifiers: Modifiers::default() });
+        }
+        assert!(!ui.drain_events().any(|e| matches!(e, Event::Changed(..))));
+        let access = ui.accessibility_tree(1.);
+        assert_eq!(access.focus.0, Id::from("terminal").0);
+        let entry = access
+            .nodes
+            .iter()
+            .find(|(id, _)| id.0 == Id::from("terminal").0)
+            .unwrap();
+        assert_eq!(entry.1.value(), Some("first\nsecond"));
+        assert!(entry.1.is_read_only());
+    }
+
 }
