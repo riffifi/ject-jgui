@@ -409,9 +409,14 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.submit expects a command ID on a text_input"));
                 }
             }
+            if let Some(icon) = widget.get("icon") {
+                if kind != "button" || icon.as_str().and_then(::brockmann::icons::ToolbarIcon::from_name).is_none() {
+                    return Err(format!("{location}.icon must be a supported Lucide name on a button"));
+                }
+            }
             if let Some(style) = widget.get("style") {
-                if kind != "button" || !matches!(style.as_str(), Some("quiet" | "accent")) {
-                    return Err(format!("{location}.style must be quiet or accent on a button"));
+                if kind != "button" || !matches!(style.as_str(), Some("quiet" | "accent" | "selected-tab")) {
+                    return Err(format!("{location}.style must be quiet, accent, or selected-tab on a button"));
                 }
             }
             if let Some(role) = widget.get("role") {

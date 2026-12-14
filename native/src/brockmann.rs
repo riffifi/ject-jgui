@@ -215,12 +215,17 @@ impl View {
                 let style = match (kind.as_str(), node["style"].as_str()) {
                     ("link", _) | (_, Some("quiet")) => ButtonStyle::Text,
                     (_, Some("accent")) => ButtonStyle::Primary,
+                    (_, Some("selected-tab")) => ButtonStyle::SelectedTab,
                     _ => ButtonStyle::Secondary,
                 };
                 let width = ((title.chars().count() as f32 * 8.) + 24.).max(36.);
                 let mut button = Widget::button(id, title, style);
+                button.toolbar_icon = node["icon"].as_str().and_then(::brockmann::icons::ToolbarIcon::from_name);
                 if node["compact"] == true {
-                    button = button.height(30.).width(width);
+                    let icon_width = if button.toolbar_icon.is_some() { 22. } else { 0. };
+                    button = button.height(30.).width(width + icon_width);
+                } else if button.toolbar_icon.is_some() {
+                    button = button.width(width + 34.);
                 }
                 button
             },
@@ -1032,6 +1037,19 @@ mod tests {
                 }
             }
         });
+    }
+
+    #[test]
+    fn lucide_icon_is_painted_alongside_the_button_label() {
+        use ::brockmann::scene::Primitive;
+        let viewport = Rect::new(0., 0., 470., 300.);
+        let mut ui = Ui::new(theme::named("studio"));
+        let mut view = View::new();
+        let nodes = [json!({"kind":"button","id":"find","text":"Find","icon":"search","compact":true})];
+        ui.reconcile(view.build(&nodes, &Map::new(), viewport).unwrap(), viewport);
+        let scene = ui.scene();
+        assert!(scene.draws.iter().filter(|draw| matches!(draw.primitive, Primitive::Triangle { .. })).count() >= 5);
+        assert!(scene.draws.iter().any(|draw| matches!(&draw.primitive, Primitive::Text { text, .. } if text == "Find")));
     }
 
     #[test]
