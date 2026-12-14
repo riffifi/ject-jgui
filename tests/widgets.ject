@@ -154,3 +154,13 @@ let stopped = gui.replay(counter, [
     {id: "increment", kind: "click", value: true}
 ])
 assert(stopped.closed and stopped.values.count == 0, "close stops event replay")
+
+let output_doc = gui.document("Console", [gui.output("console", "Output", "one\ntwo", 240)])
+gui.validate(output_doc)
+let rejected_output_edit = false
+try
+    gui.dispatch(output_doc, "console", "change", "injected")
+catch err
+    rejected_output_edit = len(to_string(err).split("read-only")) > 1
+end
+assert(rejected_output_edit, "read-only output must reject synthetic input changes")
