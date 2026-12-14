@@ -636,6 +636,7 @@ fn map_key(key: &WKey) -> Option<Key> {
             NamedKey::Delete => Key::Delete,
             NamedKey::F3 => Key::F3,
             NamedKey::F5 => Key::F5,
+            NamedKey::F6 => Key::F6,
             NamedKey::F9 => Key::F9,
             NamedKey::F10 => Key::F10,
             NamedKey::F11 => Key::F11,

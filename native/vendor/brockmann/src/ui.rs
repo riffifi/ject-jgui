@@ -61,6 +61,7 @@ pub enum Key {
     Character(String),
     F3,
     F5,
+    F6,
     F9,
     F10,
     F11,
@@ -3073,11 +3074,12 @@ impl Ui {
                 let mut x = r.x + start;
                 let content = clip.intersect(r);
                 if let Some(icon) = n.w.toolbar_icon {
-                    icon.paint(scene, Rect::new(x, r.y + (r.h - 16.) / 2., 16., 16.), color, content);
+                    let icon_x = if n.w.toolbar_icon_only { r.x + (r.w - 16.) / 2. } else { x };
+                    icon.paint(scene, Rect::new(icon_x, r.y + (r.h - 16.) / 2., 16., 16.), color, content);
                     x += 22.;
                 }
                 let width = (r.right() - end - x).max(0.);
-                if width > 0. {
+                if width > 0. && !n.w.toolbar_icon_only {
                     scene.text(
                         Rect::new(x, r.y + (r.h - role.style().line * text_scale) / 2., width, role.style().line * text_scale),
                         &n.w.label, role, color, content,
