@@ -329,3 +329,14 @@ accepting input. Remove the descriptor to release the history when a tab
 closes. At most eight hidden buffers are parked; edits that replace a
 document's contents still remount the buffer. History snapshots are bounded
 per undo/redo stack by count and byte size.
+
+
+### Labeled buttons with Lucide icons
+
+Use `gui.with_icon(gui.button("save", "Save"), "save")`. Icons are
+decorative; the button keeps its visible label, keyboard behavior and
+accessible name. Supported names: `file-plus`, `folder-open`, `save`,
+`play`, `square`, `search`, `hash`, `terminal`, `x`, `check`, and
+`panel-bottom`. The [vendored SVGs and license](native/vendor/brockmann/assets/lucide/)
+are included; drawing icons requires no font or fetch. Set a button’s
+`style = "selected-tab"` for a subtle tab highlight distinct from primary actions.
