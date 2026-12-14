@@ -112,6 +112,44 @@ composition takes precedence. Keep the editor visible in its app layout;
 this scrolls the text buffer, not the surrounding page. Headless `gui.replay`
 does not simulate widget focus or the caret.
 
+## Native Open and Save dialogs (Linux)
+
+Return a `dialog` action from an app event handler. Open and Save each pick
+one file; they do not read, create, or overwrite it.
+
+```ject
+fn on_event(event)
+    if event.id == "open" and event.kind == "click"
+        return {dialog: {kind: "open", id: "open_source", title: "Open Ject source"}}
+    elseif event.id == "save_as" and event.kind == "click"
+        return {dialog: {kind: "save", id: "save_source", name: "untitled.ject"}}
+    elseif event.kind == "dialog"
+        if event.value.status == "selected"
+            return {set: {selected_path: event.value.path}}
+        elseif event.value.status == "error"
+            return {set: {picker_error: event.value.message}}
+        end
+    end
+end
+```
+
+The result arrives asynchronously as `{kind: "dialog", id: ..., value: ...}`
+on the normal Ject event thread. Outcomes are `selected` (absolute UTF-8 path),
+`cancelled` (nil path), and `error` (nil path and error message). Requests made
+while a picker is active are ignored. Save suggestions must be filenames, not
+paths. Treat the returned path as a selection, not as evidence that any write
+succeeded; apps decide how and when to write the document.
+
+This uses the [Linux XDG FileChooser portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html)
+over the session bus. It requires a desktop portal with a FileChooser backend. Brockmann does not yet export a
+parent-window handle, so the platform may show the picker as a separate window.
+Windows and macOS report an unsupported-platform error. Headless `gui.replay`
+does not open a picker. The action is intended for app event handlers, not
+legacy per-widget callbacks without a central handler. From
+`examples/jgui_demo`, use `ject run -- --picker` to try both dialogs. Automated tests
+verify the request and response against an in-process D-Bus service; a live
+GNOME or KDE picker has not yet been verified.
+
 ## Headless tests
 
 ```ject
