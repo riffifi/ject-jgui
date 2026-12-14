@@ -11,6 +11,18 @@ are no longer dependencies.
 
 ![JGUI counter using the Metro dark theme](docs/metro-counter.png)
 
+## Install
+
+From an existing Ject 1.0 project:
+
+```sh
+ject add jgui --git https://github.com/riffifi/ject-jgui
+ject native trust jgui
+ject install --locked
+```
+
+Commit the generated `Ject.lock` with your app to pin the resolved Git revision.
+
 ## A reactive application
 
 ```ject
@@ -77,8 +89,7 @@ Use `replay` for sequences that apply actions and rebuild views.
 
 ## Migration boundaries
 
-This is the first Brockmann-backed release, with intentional differences from
-the eframe implementation:
+The Brockmann backend intentionally differs from the older eframe backend:
 
 - Password controls fail explicitly rather than displaying secrets unmasked.
 - There is one automatically scrolling app viewport. Legacy `scroll` groups
@@ -92,6 +103,11 @@ the eframe implementation:
   asynchronous computation require further runtime work. Sequential windows
   reuse the platform event loop.
 
+Use `gui.output("console", "Output", text, 240)` for a selectable, read-only
+monospaced pane. Height is in logical pixels (48–4096). The app can replace
+the contents via reactive state; keyboard edits, paste, and IME commits do not
+change it. It is not a terminal emulator.
+
 Brockmann supplies keyboard navigation, Unicode editing, selection, IME,
 clipboard, undo/redo, reduced-motion behavior and the accessibility bridge.
 The adapter has been exercised on Linux; cross-platform interaction and native
@@ -99,8 +115,21 @@ screen-reader testing remain open. Embedded fonts have a finite character set.
 
 ## Developing
 
-Run `ject test` in this directory, and `ject run` from `examples/jgui_demo` for
-the real window. Native adapter tests run with:
+Run `ject test` in this directory. From a fresh clone, try the example with:
+
+```sh
+cd examples/jgui_demo
+ject install --locked
+ject run -- --smoke  # deterministic replay; no display required
+ject run             # open the native Brockmann window
+```
+
+In the window, try Tab and Shift+Tab to move focus, type into the name field,
+and activate a focused button with Enter or Space. A Rust toolchain is
+needed to build the native package; opening the window additionally requires
+a working desktop session and a compatible graphics driver.
+
+From the repository root, native adapter tests run with:
 
 ```sh
 cargo test --manifest-path native/Cargo.toml -p jgui
