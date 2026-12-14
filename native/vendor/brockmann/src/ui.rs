@@ -3052,6 +3052,10 @@ impl Ui {
                         clip,
                     ),
                     ButtonStyle::Secondary => scene.stroke(r, 2., outline, clip),
+                    ButtonStyle::SelectedTab => {
+                        scene.rect(r, t.surface, clip);
+                        scene.rect(Rect::new(r.x, r.bottom() - 2., r.w, 2.), accent, clip);
+                    },
                     ButtonStyle::Text => {
                         if hover || focus && self.keyboard_focus {
                             scene.rect(Rect::new(r.x, r.bottom() - 2., r.w, 2.), accent, clip);
@@ -3063,22 +3067,22 @@ impl Ui {
                 } else {
                     TypeRole::Value
                 };
-                scene.text(
-                    Rect::new(
-                        r.x + if *style == ButtonStyle::Text { 0. } else if r.h < 36. { 10. } else { 16. },
-                        r.y + (r.h - role.style().line * text_scale) / 2.,
-                        if *style == ButtonStyle::Text { r.w } else if r.h < 36. { r.w - 16. } else { r.w - 24. },
-                        role.style().line * text_scale,
-                    ),
-                    &n.w.label,
-                    role,
-                    if *style == ButtonStyle::Primary && !disabled {
-                        t.on_accent
-                    } else {
-                        fg
-                    },
-                    clip,
-                );
+                let color = if *style == ButtonStyle::Primary && !disabled { t.on_accent } else { fg };
+                let start = if *style == ButtonStyle::Text { 0. } else if r.h < 36. { 10. } else { 16. };
+                let end = if *style == ButtonStyle::Text { 0. } else if r.h < 36. { 6. } else { 8. };
+                let mut x = r.x + start;
+                let content = clip.intersect(r);
+                if let Some(icon) = n.w.toolbar_icon {
+                    icon.paint(scene, Rect::new(x, r.y + (r.h - 16.) / 2., 16., 16.), color, content);
+                    x += 22.;
+                }
+                let width = (r.right() - end - x).max(0.);
+                if width > 0. {
+                    scene.text(
+                        Rect::new(x, r.y + (r.h - role.style().line * text_scale) / 2., width, role.style().line * text_scale),
+                        &n.w.label, role, color, content,
+                    );
+                }
             }
             Kind::Input {
                 multiline, error, read_only, value, ..
