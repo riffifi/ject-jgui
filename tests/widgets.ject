@@ -164,3 +164,63 @@ catch err
     rejected_output_edit = len(to_string(err).split("read-only")) > 1
 end
 assert(rejected_output_edit, "read-only output must reject synthetic input changes")
+
+fn guard_view(state)
+    return [
+        gui.text_input("draft", "Draft", state.draft),
+        gui.button("quit", "Close", true),
+        gui.button("discard", "Discard")
+    ]
+end
+fn guard_update(event)
+    if event.kind == "close-request"
+        assert(event.id == "window" and event.value == nil)
+        if event.values.fail
+            throw "fixture save failed"
+        elseif event.values.dirty
+            return {set: {blocked: event.values.blocked + 1}}
+        end
+        return {close: true}
+    elseif event.kind == "shortcut" and event.id == "save"
+        assert(event.value == nil)
+        return {set: {dirty: false, saves: event.values.saves + 1}}
+    elseif event.id == "discard"
+        return {close: true}
+    end
+end
+let guarded = gui.application("Guarded", guard_view, guard_update,
+    state={draft: "", dirty: true, fail: false, blocked: 0, saves: 0},
+    confirm_close=true, shortcuts={"Primary+S": "save", "F5": "run"})
+let attempted = gui.replay(guarded, [
+    {kind: "change", id: "draft", value: "kept"},
+    {kind: "close-request", id: "window"},
+    {kind: "click", id: "quit"}
+])
+assert(not attempted.closed and attempted.values.draft == "kept")
+assert(attempted.values.blocked == 2, "both window close and Close button go through the guard")
+let saved = gui.replay(guarded, [
+    {kind: "shortcut", id: "save"},
+    {kind: "close-request", id: "window"},
+    {kind: "shortcut", id: "save"}
+])
+assert(saved.closed and saved.values.saves == 1, "approved close stops delivery")
+let discarded = gui.replay(guarded, [{kind: "click", id: "discard"}])
+assert(discarded.closed and discarded.values.blocked == 0, "explicit app action can discard")
+let fail_state = guarded.state
+fail_state.fail = true
+guarded.state = fail_state
+let failed = gui.replay(guarded, [
+    {kind: "change", id: "draft", value: "kept despite error"},
+    {kind: "close-request", id: "window"}
+])
+assert(not failed.closed and failed.values.draft == "kept despite error")
+let unguarded = gui.replay(counter, [{kind: "close-request", id: "window"}])
+assert(unguarded.closed, "window close remains unguarded by default")
+let reserved_rejected = false
+try
+    guarded.shortcuts = {"Primary+V": "replace"}
+    gui.replay(guarded)
+catch
+    reserved_rejected = true
+end
+assert(reserved_rejected, "clipboard shortcuts cannot be overridden")
