@@ -3028,7 +3028,7 @@ impl Ui {
                 );
             }
             Kind::Input {
-                multiline, error, read_only, ..
+                multiline, error, read_only, value, ..
             } => {
                 let b = input_rect(n);
                 if !multiline {
@@ -3080,6 +3080,13 @@ impl Ui {
                                 bounds: text_bounds,
                                 buffer: std::sync::Arc::new(buffer.clone()),
                                 color: fg,
+                                source_spans: if !n.w.source_spans.is_empty() &&
+                                    buffer.lines.iter().map(|line| line.text()).eq(value.split('\n')) {
+                                    n.w.source_spans.clone()
+                                } else {
+                                    std::sync::Arc::default()
+                                },
+                                source_background: t.bg,
                             },
                             text_clip,
                         )

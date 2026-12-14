@@ -9,6 +9,8 @@ pub enum Primitive {
     ShapedText {
         bounds: Rect,
         buffer: std::sync::Arc<cosmic_text::Buffer>,
+        source_spans: std::sync::Arc<[crate::widget::SourceSpan]>,
+        source_background: Color,
         color: Color,
     },
     Triangle {

@@ -111,6 +111,81 @@ pub struct LiveTile {
     pub secondary: String,
     pub interval: f64,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceColor {
+    Keyword,
+    String,
+    Number,
+    Comment,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceSpan {
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+    pub color: SourceColor,
+}
+
+pub(crate) fn source_palette(foreground: Color, background: Color) -> [Color; 4] {
+    let rgb = if background.luminance() < 0.18 {
+        [0xd7afff, 0xa8db9a, 0xffc486, 0xaab6c6]
+    } else {
+        [0x6936a2, 0x27652f, 0x8f4720, 0x465d72]
+    };
+    rgb.map(|n| {
+        let color = Color::hex(n);
+        if color.contrast(background) < 4.5 {
+            foreground
+        } else {
+            color
+        }
+    })
+}
+
+pub(crate) fn source_glyph_color(
+    spans: &[SourceSpan],
+    line: usize,
+    byte: usize,
+    foreground: Color,
+    palette: &[Color; 4],
+) -> Color {
+    let i = spans.partition_point(|s| (s.line, s.start) <= (line, byte));
+    let Some(span) = i.checked_sub(1).and_then(|i| spans.get(i)) else {
+        return foreground;
+    };
+    if span.line != line || byte >= span.end {
+        return foreground;
+    }
+    palette[match span.color {
+        SourceColor::Keyword => 0,
+        SourceColor::String => 1,
+        SourceColor::Number => 2,
+        SourceColor::Comment => 3,
+    }]
+}
+
+#[cfg(test)]
+mod syntax_palette_tests {
+    use super::*;
+
+    #[test]
+    fn glyph_offsets_select_high_contrast_colors_without_bleeding() {
+        let stroke = [SourceSpan { line: 2, start: 5, end: 7, color: SourceColor::Keyword }];
+        for (bg, fg) in [(0x131924, 0xe3eaf3), (0xf5f3ed, 0x26312f)] {
+            let (bg, fg) = (Color::hex(bg), Color::hex(fg));
+            let palette = source_palette(fg, bg);
+            assert!(palette.iter().all(|color| color.contrast(bg) >= 4.5));
+            let paint = |line, byte| source_glyph_color(&stroke, line, byte, fg, &palette).0;
+            assert_ne!(paint(2, 5), fg.0);
+            assert_eq!(paint(2, 5), paint(2, 6));
+            assert_eq!(paint(2, 4), fg.0);
+            assert_eq!(paint(2, 7), fg.0);
+            assert_eq!(paint(3, 5), fg.0);
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Widget {
     pub id: Id,
@@ -122,6 +197,7 @@ pub struct Widget {
     pub disabled: bool,
     /// Skip value interpolation for real-time/hardware controlled values.
     pub animate_value: bool,
+    pub source_spans: std::sync::Arc<[SourceSpan]>,
     /// Optional domain-specific numeric readout.
     pub format_value: Option<fn(f64) -> String>,
     /// Reorder siblings by dragging; list items opt in by default.
@@ -148,6 +224,7 @@ impl Widget {
             bounds: None,
             disabled: false,
             animate_value: true,
+            source_spans: std::sync::Arc::default(),
             format_value: None,
             reorderable,
             sound: crate::SoundFeedback::Auto,

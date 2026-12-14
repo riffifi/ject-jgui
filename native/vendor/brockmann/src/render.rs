@@ -390,6 +390,8 @@ impl Renderer {
                     bounds,
                     buffer,
                     color,
+                    source_spans,
+                    source_background,
                 } => {
                     let text_clip = bounds.snap(scale);
                     instance.extra = [
@@ -400,6 +402,8 @@ impl Renderer {
                     ];
                     instance.color = color.linear();
                     instance.params[0] = 3.;
+                    let palette = (!source_spans.is_empty())
+                        .then(|| crate::widget::source_palette(*color, *source_background));
                     for run in buffer.layout_runs() {
                         for glyph in run.glyphs {
                             let physical = glyph.physical(
@@ -411,6 +415,11 @@ impl Renderer {
                             );
                             if let Some(g) = self.glyph(physical.cache_key)? {
                                 let mut i = instance;
+                                if let Some(palette) = &palette {
+                                    i.color = crate::widget::source_glyph_color(
+                                        source_spans, run.line_i, glyph.start, *color, palette,
+                                    ).linear();
+                                }
                                 i.rect = [
                                     (physical.x + g.left) as f32,
                                     (physical.y - g.top) as f32,
