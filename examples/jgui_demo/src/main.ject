@@ -87,6 +87,17 @@ fn runner_update(event)
     end
 end
 
+fn syntax_view(_state)
+    let editor = gui.multiline("source", "Source", "", syntax="ject")
+    editor.height = 310
+    return [
+        gui.heading("Ject source"),
+        gui.label("Edit the example. Colors follow the code, and Undo still works."),
+        editor,
+        gui.button("close", "Close", true)
+    ]
+end
+
 let initial = {count: 0, name: ""}
 let args = system.args()
 if len(args) == 1 and args[0] == "--smoke"
@@ -111,9 +122,12 @@ elseif len(args) == 3 and args[0] == "--runner"
     gui.app("JGUI Ject Runner", runner_view, runner_update,
         state={status: "Ready.", text: "", path: args[2]}, theme="metro-dark",
         shortcuts={"F5": "run"}, runner_executable=args[1])
+elseif len(args) == 1 and args[0] == "--syntax"
+    let source = "# A tiny Ject program\nfn greet(name)\n    return \"Hello, \" + name\nend\n\nlet count = 3\nfor i in 1..count\n    print greet(\"Ject\")\nend\n"
+    gui.app("JGUI Source", syntax_view, state={source: source}, theme="metro-dark")
 elseif len(args) == 1 and args[0] == "--picker"
     gui.app("JGUI File Picker", picker_view, picker_update, state={status: "Ready."}, theme="metro-dark")
 else
-    assert(len(args) == 0, "usage: ject run -- [--smoke|--picker|--runner /absolute/ject /absolute/file.ject]")
+    assert(len(args) == 0, "usage: ject run -- [--smoke|--picker|--syntax|--runner /absolute/ject /absolute/file.ject]")
     gui.app("JGUI Counter", view, update, state=initial, theme="metro-dark")
 end
