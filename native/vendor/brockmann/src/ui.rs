@@ -59,6 +59,7 @@ pub enum Key {
     Backspace,
     Delete,
     Character(String),
+    F5,
     F9,
     F10,
     F11,

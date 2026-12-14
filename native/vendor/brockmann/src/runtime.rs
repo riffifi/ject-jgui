@@ -54,6 +54,15 @@ pub trait Application {
     fn should_close(&self) -> bool {
         false
     }
+    /// Return false to keep the current window alive on a window-manager request.
+    fn close_requested(&mut self, _ui: &mut Ui) -> bool {
+        true
+    }
+    /// Consume an app binding before focused widget input. Opted-in applications
+    /// decide whether to ignore repeated presses; IME composition is routed normally.
+    fn shortcut(&mut self, _key: &Key, _modifiers: Modifiers, _repeat: bool, _ui: &mut Ui) -> bool {
+        false
+    }
     fn title(&self) -> &str {
         "Brockmann"
     }
@@ -332,7 +341,13 @@ impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
         };
         w.accessibility.process_event(&w.window, &event);
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                if self.app.close_requested(&mut self.ui) {
+                    event_loop.exit();
+                } else {
+                    self.dispatch(Input::Refresh);
+                }
+            }
             WindowEvent::Resized(size) => {
                 if size.width > 0 && size.height > 0 {
                     w.config.width = size.width;
@@ -454,8 +469,19 @@ impl<A: Application> ApplicationHandler<HostEvent> for Host<A> {
                 };
                 self.ui.modifiers = self.modifiers;
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+            WindowEvent::KeyboardInput { event, is_synthetic, .. } if event.state == ElementState::Pressed => {
                 if let Some(key) = map_key(&event.logical_key) {
+                    if !self.composing
+                        && !is_synthetic
+                        && self.app.shortcut(&key, self.modifiers, event.repeat, &mut self.ui)
+                    {
+                        if self.app.should_close() {
+                            event_loop.exit();
+                        } else {
+                            self.dispatch(Input::Refresh);
+                        }
+                        return;
+                    }
                     self.dispatch(Input::Key {
                         key,
                         modifiers: self.modifiers,
@@ -602,6 +628,7 @@ fn map_key(key: &WKey) -> Option<Key> {
             NamedKey::PageDown => Key::PageDown,
             NamedKey::Backspace => Key::Backspace,
             NamedKey::Delete => Key::Delete,
+            NamedKey::F5 => Key::F5,
             NamedKey::F9 => Key::F9,
             NamedKey::F10 => Key::F10,
             NamedKey::F11 => Key::F11,
