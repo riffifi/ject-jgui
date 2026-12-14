@@ -712,6 +712,7 @@ impl Ui {
                     s.editor = Some(TextEditor::new(&mut self.fonts, value, *multiline));
                 }
                 if let Some(e) = &mut s.editor {
+                    e.set_source_mode(w.code_editing);
                     let text = input_text_bounds(n);
                     e.resize(
                         &mut self.fonts,
@@ -1634,6 +1635,21 @@ impl Ui {
                 return;
             }
             Key::Tab => {
+                if !m.control && !m.command && !m.alt
+                    && let Some(id) = self.focus
+                    && self.node(id).is_some_and(|node| node.w.code_editing && !node.w.tab_navigation)
+                    && !self.read_only_input(id)
+                {
+                    if let Some(editor) = self.states.get_mut(&id).and_then(|state| state.editor.as_mut()) {
+                        if editor.preedit.is_empty() {
+                            let before = editor.value();
+                            editor.source_tab(&mut self.fonts, m.shift, self.clock.now());
+                            let after = editor.value();
+                            if before != after { self.events.push(Event::Changed(id, Value::Text(after))); }
+                        }
+                    }
+                    return;
+                }
                 let ids: Vec<_> = self
                     .nodes
                     .iter()
@@ -1752,6 +1768,7 @@ impl Ui {
 
     fn edit_key(&mut self, id: Id, key: Key) {
         let read_only = self.read_only_input(id);
+        let code_editing = self.node(id).is_some_and(|node| node.w.code_editing);
         let now = self.clock.now();
         let m = self.modifiers;
         if self.clipboard.is_none() {
@@ -1799,6 +1816,14 @@ impl Ui {
                 }
                 "y" if !read_only => e.redo(&mut self.fonts),
                 _ => {}
+            }
+        } else if key == Key::Enter && code_editing && !read_only {
+            if e.preedit.is_empty() {
+                if !m.shift && !m.alt {
+                    e.newline_like_source(&mut self.fonts, now);
+                } else {
+                    e.action(&mut self.fonts, TextAction::Enter, m.shift, now);
+                }
             }
         } else {
             let action = match key {

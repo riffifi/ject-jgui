@@ -391,10 +391,10 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.retain_buffer requires a multiline widget with an explicit id and buffer_key"));
                 }
             }
-            for key in ["line_numbers", "fill", "compact", "visible_rule", "hug"] {
+            for key in ["line_numbers", "fill", "compact", "visible_rule", "hug", "code_editing", "tab_navigation"] {
                 if let Some(value) = widget.get(key) {
                     let allowed = match key {
-                        "line_numbers" => kind == "multiline",
+                        "line_numbers" | "code_editing" | "tab_navigation" => kind == "multiline",
                         "fill" => matches!(kind, "multiline" | "column" | "editor_split"),
                         "compact" => kind == "button",
                         "hug" => kind == "row",
