@@ -41,11 +41,7 @@ impl View {
             .unwrap_or_else(|| format!("@jgui:{path}"));
         // The public ID still owns Ject state and event routing. Changing
         // buffer identity mounts a fresh native editor even if text is equal.
-        let id = if let Some(key) = node.get("buffer_key").and_then(Value::as_str) {
-            Id::from(format!("@jgui:buffer:{}:{name}{key}", name.len()).as_str())
-        } else {
-            Id::from(name.as_str())
-        };
+        let id = physical_id(&name, node.get("buffer_key").and_then(Value::as_str));
         if id.0 == 0 || !self.generated.insert(id) {
             return Err(format!("widget key collision at '{name}'"));
         }
@@ -83,7 +79,10 @@ impl View {
         }
         self.drafts
             .retain(|name, _| self.ids.values().any(|id| id == name));
-        let content = Widget::column(Id::from("@jgui:content"), children).gap(gap);
+        let mut content = Widget::column(Id::from("@jgui:content"), children).gap(gap);
+        let mut parked = Vec::new();
+        collect_parked(widgets, false, &mut parked);
+        content.retained_editors = parked;
         // Brockmann has one scroll surface per Ui. The app root is that surface;
         // legacy scroll groups remain ordinary composition inside it.
         Ok(content
@@ -421,6 +420,32 @@ fn display(value: &Value) -> String {
         }
     })
 }
+fn physical_id(name: &str, key: Option<&str>) -> Id {
+    if let Some(key) = key {
+        Id::from(format!("@jgui:buffer:{}:{name}{key}", name.len()).as_str())
+    } else {
+        Id::from(name)
+    }
+}
+
+fn collect_parked(nodes: &[Value], parent_hidden: bool, out: &mut Vec<Id>) {
+    for node in nodes {
+        if out.len() == 8 {
+            return;
+        }
+        let hidden = parent_hidden || node["visible"] == false;
+        if hidden && node["kind"] == "multiline" && node["retain_buffer"] == true {
+            if let (Some(name), Some(key)) = (node["id"].as_str(), node["buffer_key"].as_str()) {
+                let id = physical_id(name, Some(key));
+                if !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        collect_parked(children(node), hidden, out);
+    }
+}
+
 fn size_group(mut group: Widget) -> Widget {
     let height = match group.layout {
         Layout::Horizontal { .. } => group
@@ -948,7 +973,8 @@ mod tests {
             let mut ui = Ui::new(theme.clone());
             let mut view = View::new();
             ui.reconcile(view.build(nodes, state, viewport).unwrap(), viewport);
-            if let Some(id) = view.ids.iter().find_map(|(id, name)| (name == "source").then_some(*id)) {
+            let focus_name = fixture.as_ref().and_then(|f| f["focus_id"].as_str()).unwrap_or("source");
+            if let Some(id) = view.ids.iter().find_map(|(id, name)| (name == focus_name).then_some(*id)) {
                 if let Some(ref fixture) = fixture {
                     if let (Some(line), Some(start), Some(end)) = (
                         fixture["selection"]["line"].as_u64(),
@@ -1241,6 +1267,61 @@ mod tests {
         assert!(ui.drain_events().any(|event| matches!(event,
             Event::Changed(_, UiValue::Text(edited)) if edited.ends_with("\n#print 90")
         )));
+    }
+
+    #[test]
+    fn hidden_retained_buffers_preserve_independent_undo_until_closed() {
+        use ::brockmann::ui::Input;
+
+        let mut view = View::new();
+        let viewport = Rect::new(0., 0., 675., 550.);
+        let mut ui = Ui::new(theme::named("studio"));
+        let mut values = Map::from_iter([("first".into(), json!("alpha")), ("second".into(), json!("beta"))]);
+        let render = |view: &mut View, ui: &mut Ui, values: &Map<String, Value>, first: bool, keep_first: bool| {
+            let mut nodes = vec![json!({"kind":"multiline","id":"second","buffer_key":"tab2","visible":!first,"retain_buffer":true})];
+            if keep_first {
+                nodes.push(json!({"kind":"multiline","id":"first","buffer_key":"tab1","visible":first,"retain_buffer":true}));
+            }
+            ui.reconcile(view.build(&nodes, values, viewport).unwrap(), viewport);
+        };
+        let pull = |ui: &mut Ui| ui.drain_events().find_map(|e| match e {
+            Event::Changed(_, UiValue::Text(text)) => Some(text),
+            _ => None,
+        });
+        let primary = if cfg!(target_os = "macos") {
+            Modifiers { command: true, ..Modifiers::default() }
+        } else {
+            Modifiers { control: true, ..Modifiers::default() }
+        };
+        let a = physical_id("first", Some("tab1"));
+        let b = physical_id("second", Some("tab2"));
+        render(&mut view, &mut ui, &values, true, true);
+        assert!(ui.focus_text(a, Some(1)));
+        ui.input(Input::Text("!".into()));
+        assert_eq!(pull(&mut ui).as_deref(), Some("!alpha"));
+        values.insert("first".into(), json!("!alpha"));
+        render(&mut view, &mut ui, &values, false, true);
+        assert!(ui.widget_geometry(a).is_none());
+        assert!(!ui.focus_text(a, None));
+        assert!(ui.focus_text(b, Some(1)));
+        ui.input(Input::Text("?".into()));
+        assert_eq!(pull(&mut ui).as_deref(), Some("?beta"));
+        values.insert("second".into(), json!("?beta"));
+        render(&mut view, &mut ui, &values, true, true);
+        assert!(ui.focus_text(a, None));
+        ui.input(Input::Key { key: Key::Character("z".into()), modifiers: primary });
+        assert_eq!(pull(&mut ui).as_deref(), Some("alpha"));
+        values.insert("first".into(), json!("alpha"));
+        render(&mut view, &mut ui, &values, false, true);
+        assert!(ui.focus_text(b, None));
+        ui.input(Input::Key { key: Key::Character("z".into()), modifiers: primary });
+        assert_eq!(pull(&mut ui).as_deref(), Some("beta"));
+        values.insert("second".into(), json!("beta"));
+        render(&mut view, &mut ui, &values, false, false);
+        render(&mut view, &mut ui, &values, true, true);
+        assert!(ui.focus_text(a, None));
+        ui.input(Input::Key { key: Key::Character("y".into()), modifiers: primary });
+        assert_eq!(pull(&mut ui), None);
     }
 
     #[test]
