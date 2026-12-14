@@ -340,3 +340,22 @@ accessible name. Supported names: `file-plus`, `folder-open`, `save`,
 `panel-bottom`. The [vendored SVGs and license](native/vendor/brockmann/assets/lucide/)
 are included; drawing icons requires no font or fetch. Set a button’s
 `style = "selected-tab"` for a subtle tab highlight distinct from primary actions.
+
+### Compact editor workspaces
+
+`gui.editor_split(main_column, sidebar_column)` places an optional 214-point
+sidebar beside a main column and stacks them at narrow widths. Opt into the
+remaining height with `fill = true` on a column and its multiline child.
+A row can set `hug = true` to fit its controls in a larger toolbar.
+Use `gui.with_icon(button, "search", icon_only=true)` for a compact icon
+button. The text remains its accessible name; provide a useful tooltip.
+
+A dialog with `kind: "folder"` asks the Linux XDG FileChooser portal for a
+directory. The app decides what to do with the returned local path.
+
+The Linux runner accepts an explicit `{kind: "diagnose", id, path, source}`
+request. Pass an absolute `.ject` path or `""` for untitled text. This runs
+the configured Ject language server on the exact in-memory buffer, not the
+source program. It returns up to 40 structured findings with one-based
+Unicode-scalar coordinates. It shares the runner’s cancellation, worker limit,
+and timeout; the app should discard results for a buffer that changed.
