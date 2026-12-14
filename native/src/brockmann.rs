@@ -7,7 +7,7 @@ use crate::{
 use ::brockmann::{
     layout::Layout,
     theme::{Color, TypeRole},
-    ui::Value as UiValue,
+    ui::{Key, Modifiers, Value as UiValue},
     widget::{ButtonStyle, Kind, PlotData, PlotKind, PlotSeries},
     Application, Event, Id, Rect, Ui, Widget,
 };
@@ -420,6 +420,24 @@ struct App {
     title: String,
     close: bool,
 }
+fn shortcut_chord(key: &Key, m: Modifiers, macos: bool) -> Option<String> {
+    if m.alt {
+        return None;
+    }
+    if *key == Key::F5 && !m.control && !m.command && !m.shift {
+        return Some("F5".into());
+    }
+    let primary = if macos { m.command && !m.control } else { m.control && !m.command };
+    if !primary {
+        return None;
+    }
+    let Key::Character(letter) = key else { return None };
+    let letter = letter.to_ascii_uppercase();
+    let shift = if m.shift { "Shift+" } else { "" };
+    let chord = format!("Primary+{shift}{letter}");
+    crate::document::valid_shortcut(&chord).then_some(chord)
+}
+
 impl Application for App {
     fn configure(&mut self, ui: &mut Ui) {
         let session = self.session.borrow();
@@ -451,6 +469,27 @@ impl Application for App {
     }
     fn should_close(&self) -> bool {
         self.close || self.session.borrow().output.error.is_some()
+    }
+    fn close_requested(&mut self, _ui: &mut Ui) -> bool {
+        self.close |= self.session.borrow_mut().request_close();
+        self.close
+    }
+    fn shortcut(&mut self, key: &Key, modifiers: Modifiers, repeat: bool, _ui: &mut Ui) -> bool {
+        let Some(chord) = shortcut_chord(key, modifiers, cfg!(target_os = "macos")) else {
+            return false;
+        };
+        let mut session = self.session.borrow_mut();
+        let Some(command) = session.document.get("shortcuts")
+            .and_then(|bindings| bindings.get(chord))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+        else {
+            return false;
+        };
+        if !repeat {
+            self.close |= session.safe_app_event("shortcut", &command);
+        }
+        true
     }
     fn view(&mut self, viewport: Rect) -> Widget {
         let mut session = self.session.borrow_mut();
@@ -556,6 +595,21 @@ pub(crate) fn run(session: Session) -> Result<Value, String> {
 mod tests {
     use super::*;
     #[test]
+    fn shortcut_chords_respect_primary_platform_and_text_editing() {
+        let control = Modifiers { control: true, ..Modifiers::default() };
+        let command = Modifiers { command: true, ..Modifiers::default() };
+        let letter = |s: &str| Key::Character(s.into());
+        assert_eq!(shortcut_chord(&letter("s"), control, false).as_deref(), Some("Primary+S"));
+        assert_eq!(shortcut_chord(&letter("s"), command, true).as_deref(), Some("Primary+S"));
+        assert_eq!(shortcut_chord(&letter("s"), control, true), None);
+        assert_eq!(shortcut_chord(&letter("s"), command, false), None);
+        assert_eq!(shortcut_chord(&letter("S"), Modifiers { shift: true, ..control }, false).as_deref(), Some("Primary+Shift+S"));
+        assert_eq!(shortcut_chord(&letter("s"), Modifiers { alt: true, ..control }, false), None);
+        assert_eq!(shortcut_chord(&letter("v"), control, false), None);
+        assert_eq!(shortcut_chord(&Key::F5, Modifiers::default(), false).as_deref(), Some("F5"));
+        assert_eq!(shortcut_chord(&Key::F5, control, false), None);
+    }
+    #[test]
     fn adapter_preserves_input_identity_across_reordering() {
         let mut view = View::new();
         let values = Map::new();
@@ -595,9 +649,43 @@ mod tests {
             2 if args[0]["id"] == "increment" => {
                 json!({"set":{"count":args[0]["values"]["count"].as_i64().unwrap()+1}})
             }
+            3 if args[0]["kind"] == "shortcut" && args[0]["id"] == "save" => {
+                json!({"set":{"count":args[0]["values"]["count"].as_i64().unwrap()+1}})
+            }
+            3 if args[0]["kind"] == "close-request" && args[0]["values"]["count"] == 1 => {
+                json!({"close":true})
+            }
             _ => Value::Null,
         };
         ject_native::Buffer::from_vec(serde_json::to_vec(&json!({"ok":value})).unwrap())
+    }
+
+    #[test]
+    fn app_shortcuts_route_once_and_guarded_close_uses_latest_state() {
+        let host = ject_native::HostV1 {
+            call_callback: mock_callback,
+            free_buffer: ject_native::free_buffer,
+        };
+        let doc = json!({"widgets":[],"state":{"count":0},"view":ject_native::callback(1),
+                         "on_event":ject_native::callback(3),"confirm_close":true,
+                         "shortcuts":{"F5":"save"}});
+        let session = Rc::new(RefCell::new(
+            Session::new(doc.as_object().unwrap().clone(), &host).unwrap(),
+        ));
+        let mut app = App {
+            session: Rc::clone(&session),
+            view: View::new(),
+            title: "Test".into(),
+            close: false,
+        };
+        let mut ui = Ui::new(theme::named("metro-dark"));
+        assert!(!app.close_requested(&mut ui));
+        assert!(!app.shortcut(&Key::F9, Modifiers::default(), false, &mut ui));
+        assert!(app.shortcut(&Key::F5, Modifiers::default(), false, &mut ui));
+        assert!(app.shortcut(&Key::F5, Modifiers::default(), true, &mut ui));
+        assert_eq!(session.borrow().output.values["count"], json!(1));
+        assert!(app.close_requested(&mut ui));
+        assert!(app.should_close());
     }
 
     #[test]

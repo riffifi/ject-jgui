@@ -85,6 +85,20 @@ impl Session {
     }
 
     fn event(&mut self, id: &str, kind: &str, value: Value) -> Result<bool, String> {
+        if kind == "close-request" {
+            if id != "window" {
+                return Err("close-request expects the ID 'window'".into());
+            }
+            return Ok(self.request_close());
+        }
+        if kind == "shortcut" {
+            if !self.document.get("shortcuts").and_then(Value::as_object)
+                .is_some_and(|bindings| bindings.values().any(|command| command.as_str() == Some(id)))
+            {
+                return Err(format!("undeclared shortcut command '{id}'"));
+            }
+            return Ok(self.safe_app_event(kind, id));
+        }
         let widget = find_widget(&self.widgets, id)
             .ok_or_else(|| format!("document has no widget with ID '{id}'"))?
             .clone();
@@ -120,13 +134,39 @@ impl Session {
             &self.output.values,
         )?;
         close |= merge_action(&action, &mut self.output);
-        close |= kind == "click"
-            && widget
-                .get("close")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+        self.refresh()?;
+        if !close && kind == "click" && widget["close"] == true {
+            close = self.request_close();
+        }
+        Ok(close)
+    }
+
+    fn app_event(&mut self, kind: &str, id: &str) -> Result<bool, String> {
+        let action = emit_event(self.host, self.on_event, kind, id, Value::Null, &self.output.values)?;
+        let close = merge_action(&action, &mut self.output);
         self.refresh()?;
         Ok(close)
+    }
+
+    fn request_close(&mut self) -> bool {
+        if self.document.get("confirm_close").and_then(Value::as_bool) != Some(true) {
+            return true;
+        }
+        self.safe_app_event("close-request", "window")
+    }
+
+    fn safe_app_event(&mut self, kind: &str, id: &str) -> bool {
+        let previous = self.output.values.clone();
+        match self.app_event(kind, id) {
+            Ok(close) => close,
+            Err(_) => {
+                // A failed guard must not destroy the live editor. Keep the
+                // previous valid view/state, without logging application data.
+                self.output.values = previous;
+                eprintln!("JGUI {kind} handler failed; window kept open");
+                false
+            }
+        }
     }
 }
 

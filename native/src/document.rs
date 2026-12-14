@@ -2,6 +2,21 @@ use crate::{theme, Output};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
+pub(crate) fn valid_shortcut(chord: &str) -> bool {
+    if chord == "F5" {
+        return true;
+    }
+    let Some(letter) = chord
+        .strip_prefix("Primary+Shift+")
+        .or_else(|| chord.strip_prefix("Primary+"))
+    else {
+        return false;
+    };
+    letter.len() == 1
+        && letter.as_bytes()[0].is_ascii_uppercase()
+        && !["A", "C", "V", "X", "Y", "Z"].contains(&letter)
+}
+
 pub(crate) fn text(widget: &Value, key: &str) -> String {
     widget
         .get(key)
@@ -446,6 +461,30 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
             .is_some_and(|v| !v.is_null() && ject_native::callback_id(v).is_none())
         {
             return Err(format!("document.{key} must be a callback or nil"));
+        }
+    }
+    if document.get("confirm_close").is_some_and(|v| !v.is_boolean()) {
+        return Err("document.confirm_close must be a boolean".into());
+    }
+    let has_handler = document.get("on_event").and_then(ject_native::callback_id).is_some();
+    if document.get("confirm_close").and_then(Value::as_bool) == Some(true) && !has_handler {
+        return Err("confirm_close requires an app event handler".into());
+    }
+    if let Some(value) = document.get("shortcuts") {
+        let shortcuts = value.as_object().ok_or("document.shortcuts must be a dictionary")?;
+        if shortcuts.len() > 32 {
+            return Err("document.shortcuts supports at most 32 bindings".into());
+        }
+        if !shortcuts.is_empty() && !has_handler {
+            return Err("shortcuts require an app event handler".into());
+        }
+        for (chord, command) in shortcuts {
+            if !valid_shortcut(chord) {
+                return Err(format!("invalid or reserved shortcut '{chord}'"));
+            }
+            if !command.as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 128) {
+                return Err("shortcut command IDs must be nonempty strings of at most 128 bytes".into());
+            }
         }
     }
     let mut widget_count = 0;
