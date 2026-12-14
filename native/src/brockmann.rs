@@ -2,14 +2,14 @@
 //! the native boundary; Ject callbacks run synchronously on the interpreter thread.
 use crate::{
     document::{children, find_widget, text},
-    theme, Session,
+    picker::Picker, theme, Session,
 };
 use ::brockmann::{
     layout::Layout,
     theme::{Color, TypeRole},
     ui::{Key, Modifiers, Value as UiValue},
     widget::{ButtonStyle, Kind, PlotData, PlotKind, PlotSeries},
-    Application, Event, Id, Rect, Ui, Widget,
+    Application, Event, Id, InputSender, Rect, Ui, Widget,
 };
 use serde_json::{json, Map, Value};
 use std::{
@@ -419,6 +419,7 @@ struct App {
     view: View,
     title: String,
     close: bool,
+    picker: Picker,
 }
 fn shortcut_chord(key: &Key, m: Modifiers, macos: bool) -> Option<String> {
     if m.alt {
@@ -448,6 +449,29 @@ impl Application for App {
                 .and_then(Value::as_str)
                 .unwrap_or("linen"),
         ));
+    }
+    fn connected(&mut self, input: InputSender) {
+        self.picker.connected(input);
+    }
+    fn update(&mut self, _ui: &mut Ui) {
+        let mut session = self.session.borrow_mut();
+        let request = session.output.dialog.take();
+        if self.close || session.output.error.is_some() {
+            return;
+        }
+        let was_busy = self.picker.busy();
+        if let Some((id, value)) = self.picker.poll() {
+            self.close |= session.safe_app_event_value("dialog", &id, value);
+        }
+        // Ignore overlapping requests, even if the earlier response arrived
+        // during the same event-loop iteration.
+        if !was_busy && !self.close && session.on_event.is_some() {
+            if let Some(request) = request {
+                if let Some((id, value)) = self.picker.start(request) {
+                    self.close |= session.safe_app_event_value("dialog", &id, value);
+                }
+            }
+        }
     }
     fn title(&self) -> &str {
         &self.title
@@ -593,7 +617,7 @@ pub(crate) fn run(session: Session) -> Result<Value, String> {
         session: Rc::clone(&session),
         view: View::new(),
         title,
-        close: false,
+        close: false, picker: Picker::default(),
     })
     .map_err(|e| format!("window failed: {e}"))?;
     let session = session.borrow();
@@ -704,7 +728,7 @@ mod tests {
             session: Rc::clone(&session),
             view: View::new(),
             title: "Test".into(),
-            close: false,
+            close: false, picker: Picker::default(),
         };
         let mut ui = Ui::new(theme::named("metro-dark"));
         assert!(!app.close_requested(&mut ui));
@@ -729,7 +753,7 @@ mod tests {
             Session::new(doc.as_object().unwrap().clone(), &host).unwrap(),
         ));
         let mut app = App {
-            session: Rc::clone(&session), view: View::new(), title: "Test".into(), close: false,
+            session: Rc::clone(&session), view: View::new(), title: "Test".into(), close: false, picker: Picker::default(),
         };
         let mut ui = Ui::new(theme::named("metro-dark"));
         let viewport = Rect::new(0., 0., 680., 560.);
@@ -826,7 +850,7 @@ mod tests {
             session: Rc::clone(&session),
             view: View::new(),
             title: "Counter".into(),
-            close: false,
+            close: false, picker: Picker::default(),
         };
         let mut ui = Ui::new(theme::named("metro-dark"));
         let viewport = Rect::new(0., 0., 680., 560.);

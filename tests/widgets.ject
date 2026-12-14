@@ -243,3 +243,13 @@ let focus_doc = gui.document("Focus", [
 ])
 let focus_action = gui.dispatch(focus_doc, "error", "click", true)
 assert(focus_action.focus.id == "source" and focus_action.focus.line == 2)
+
+fn pick_source(_event)
+    return {dialog: {kind: "save", id: "save_source", name: "untitled.ject"}}
+end
+let pick_doc = gui.document("File picker", [
+    gui.button("save", "Save As", on_click=pick_source)
+])
+let pick_action = gui.dispatch(pick_doc, "save", "click", true)
+assert(pick_action.dialog.id == "save_source")
+assert(pick_action.dialog.kind == "save" and pick_action.dialog.name == "untitled.ject")
