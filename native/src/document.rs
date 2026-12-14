@@ -384,6 +384,12 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.{key} must be a boolean"));
                 }
             }
+            if let Some(retain) = widget.get("retain_buffer") {
+                if kind != "multiline" || !retain.is_boolean() ||
+                    (retain == &Value::Bool(true) && (widget["id"].as_str().is_none() || widget["buffer_key"].as_str().is_none())) {
+                    return Err(format!("{location}.retain_buffer requires a multiline widget with an explicit id and buffer_key"));
+                }
+            }
             for key in ["line_numbers", "fill", "compact", "visible_rule"] {
                 if let Some(value) = widget.get(key) {
                     let allowed = match key {
