@@ -277,3 +277,15 @@ catch
     invalid_buffer_rejected = true
 end
 assert(invalid_buffer_rejected, "buffer identity must be a string")
+
+fn syntax_view_for_smoke(_state)
+    return [gui.multiline("editor", "Code", "let x = 1", syntax="ject")]
+end
+let colors = gui.replay(gui.application("Colors", syntax_view_for_smoke), [
+    {kind: "change", id: "editor", value: "# comment"}
+])
+assert(colors.values.editor == "# comment")
+assert(colors.widgets[0].syntax == "ject")
+let highlight = {text: "let", spans: [{line: 1, start_byte: 0, end_byte: 3, kind: "keyword"}]}
+let syntax_widget = gui.multiline("other", "Other", "let", highlights=highlight)
+assert(syntax_widget.highlights.spans[0].kind == "keyword")
