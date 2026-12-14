@@ -130,6 +130,11 @@ export fn spacer(points = 8)
     return {kind: "spacer", value: points}
 end
 
+export fn with_icon(button, name)
+    button.icon = name
+    return button
+end
+
 export fn with_tooltip(widget, text)
     widget.tooltip = text
     return widget
