@@ -51,6 +51,7 @@ pub enum Kind {
     Input {
         value: String,
         multiline: bool,
+        read_only: bool,
         error: Option<String>,
     },
     ListItem {
@@ -298,6 +299,7 @@ impl Widget {
             Kind::Input {
                 value: value.into(),
                 multiline: false,
+                read_only: false,
                 error: None,
             },
         )

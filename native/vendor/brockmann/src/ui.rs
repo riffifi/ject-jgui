@@ -1211,6 +1211,7 @@ impl Ui {
                     Kind::Input { .. } => {
                         let r = input_rect(&n);
                         if p.x > r.right() - 32.
+                            && !self.read_only_input(id)
                             && !self.states[&id].editor.as_ref().unwrap().multiline
                         {
                             let e = self.states.get_mut(&id).unwrap().editor.as_mut().unwrap();
@@ -1472,6 +1473,7 @@ impl Ui {
             }
             Input::Text(text) | Input::ImeCommit(text) => {
                 if let Some(id) = self.focus
+                    && !self.read_only_input(id)
                     && let Some(e) = self.states.get_mut(&id).and_then(|s| s.editor.as_mut())
                 {
                     e.insert(&mut self.fonts, &text, now);
@@ -1481,6 +1483,7 @@ impl Ui {
             Input::ImePreedit(text, cursor) => {
                 if let Some(e) = self
                     .focus
+                    .filter(|&id| !self.read_only_input(id))
                     .and_then(|id| self.states.get_mut(&id))
                     .and_then(|s| s.editor.as_mut())
                 {
@@ -1678,7 +1681,14 @@ impl Ui {
             }
         }
     }
+    fn read_only_input(&self, id: Id) -> bool {
+        self.nodes.iter().any(|node| {
+            node.w.id == id && matches!(node.w.kind, Kind::Input { read_only: true, .. })
+        })
+    }
+
     fn edit_key(&mut self, id: Id, key: Key) {
+        let read_only = self.read_only_input(id);
         let now = self.clock.now();
         let m = self.modifiers;
         if self.clipboard.is_none() {
@@ -1705,26 +1715,26 @@ impl Ui {
                         let _ = cb.set_text(text);
                     }
                 }
-                "x" => {
+                "x" if !read_only => {
                     if let Some(text) = e.cut(&mut self.fonts, now)
                         && let Some(cb) = &mut self.clipboard
                     {
                         let _ = cb.set_text(text);
                     }
                 }
-                "v" => {
+                "v" if !read_only => {
                     if let Some(text) = self.clipboard.as_mut().and_then(|cb| cb.get_text().ok()) {
                         e.insert(&mut self.fonts, &text, now);
                     }
                 }
-                "z" => {
+                "z" if !read_only => {
                     if m.shift {
                         e.redo(&mut self.fonts)
                     } else {
                         e.undo(&mut self.fonts)
                     }
                 }
-                "y" => e.redo(&mut self.fonts),
+                "y" if !read_only => e.redo(&mut self.fonts),
                 _ => {}
             }
         } else {
@@ -1753,9 +1763,9 @@ impl Ui {
                 })),
                 Key::PageUp => Some(TextAction::Motion(Motion::PageUp)),
                 Key::PageDown => Some(TextAction::Motion(Motion::PageDown)),
-                Key::Backspace => Some(TextAction::Backspace),
-                Key::Delete => Some(TextAction::Delete),
-                Key::Enter if e.multiline => Some(TextAction::Enter),
+                Key::Backspace if !read_only => Some(TextAction::Backspace),
+                Key::Delete if !read_only => Some(TextAction::Delete),
+                Key::Enter if e.multiline && !read_only => Some(TextAction::Enter),
                 _ => None,
             };
             if let Some(action) = action {
@@ -2994,7 +3004,7 @@ impl Ui {
                 );
             }
             Kind::Input {
-                multiline, error, ..
+                multiline, error, read_only, ..
             } => {
                 let b = input_rect(n);
                 if !multiline {
@@ -3083,7 +3093,7 @@ impl Ui {
                                 );
                             }
                         }
-                        if !multiline && !e.value().is_empty() {
+                        if !multiline && !read_only && !e.value().is_empty() {
                             scene.text(
                                 Rect::new(b.right() - 28., b.y + 8., 24., 24.),
                                 "×",
@@ -4188,10 +4198,14 @@ impl Ui {
                     } else {
                         Toggled::False
                     }),
-                    Kind::Input { .. } => {
+                    Kind::Input { read_only, .. } => {
                         if let Some(e) = &s.editor {
                             n.set_value(e.value());
-                            n.add_action(Action::SetValue);
+                            if *read_only {
+                                n.set_read_only();
+                            } else {
+                                n.add_action(Action::SetValue);
+                            }
                         }
                     }
                     Kind::Picker { options, .. } => {
@@ -4364,7 +4378,7 @@ impl Ui {
                     );
                 }
             }
-            Action::SetValue => match request.data {
+            Action::SetValue if !self.read_only_input(id) => match request.data {
                 Some(ActionData::NumericValue(v)) => self.accessibility_value(id, v),
                 Some(ActionData::Value(v)) => {
                     if let Some(e) = self.states.get_mut(&id).and_then(|s| s.editor.as_mut()) {
