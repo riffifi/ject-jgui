@@ -132,14 +132,21 @@ impl TextEditor {
     /// Move to the first character of an existing zero-based logical line.
     /// This is navigation, not an edit or a history reset.
     pub fn jump_to_line(&mut self, fonts: &mut FontSystem, line: usize) -> bool {
-        if !self.multiline
-            || !self.preedit.is_empty()
-            || !self.editor.with_buffer(|b| line < b.lines.len())
-        {
+        self.select_columns(fonts, line, 0, 0)
+    }
+    /// Select a half-open range using zero-based Unicode scalar columns.
+    pub fn select_columns(&mut self, fonts: &mut FontSystem, line: usize, start: usize, end: usize) -> bool {
+        if !self.multiline || !self.preedit.is_empty() || start > end {
             return false;
         }
-        self.editor.set_selection(Selection::None);
-        self.editor.set_cursor(Cursor::new(line, 0));
+        let bounds = self.editor.with_buffer(|buffer| {
+            let text = buffer.lines.get(line)?.text();
+            let index = |column| text.char_indices().map(|(i, _)| i).chain(std::iter::once(text.len())).nth(column);
+            Some((index(start)?, index(end)?))
+        });
+        let Some((a, z)) = bounds else { return false };
+        self.editor.set_selection(if a == z { Selection::None } else { Selection::Normal(Cursor::new(line, a)) });
+        self.editor.set_cursor(Cursor::new(line, z));
         self.last_edit = f64::NEG_INFINITY;
         self.editor.shape_as_needed(fonts, false);
         true
