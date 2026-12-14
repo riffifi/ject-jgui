@@ -367,6 +367,11 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.{key} must be a boolean"));
                 }
             }
+            if let Some(syntax) = widget.get("syntax").filter(|syntax| !syntax.is_null()) {
+                if kind != "multiline" || syntax.as_str() != Some("ject") {
+                    return Err(format!("{location}.syntax only supports 'ject' on multiline widgets"));
+                }
+            }
             if let Some(key) = widget.get("buffer_key").filter(|key| !key.is_null()) {
                 if kind != "multiline" || !key.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 128) {
                     return Err(format!("{location}.buffer_key must be a non-empty string of at most 128 bytes for a multiline widget"));

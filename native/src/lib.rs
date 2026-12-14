@@ -1,3 +1,4 @@
+mod annotations;
 mod brockmann;
 mod document;
 mod picker;

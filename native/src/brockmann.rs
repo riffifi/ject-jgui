@@ -204,6 +204,17 @@ impl View {
             "text_input" | "multiline" => {
                 let mut input = Widget::input(id, title, value.as_str().unwrap_or(""));
                 if kind == "multiline" {
+                    let text = value.as_str().unwrap_or("");
+                    let spans = if let Some(spec) = node.get("highlights") {
+                        crate::annotations::for_text(spec, text)
+                    } else if node["syntax"] == "ject" {
+                        crate::annotations::for_ject(text)
+                    } else {
+                        None
+                    };
+                    if let Some(spans) = spans {
+                        input.source_spans = spans.into();
+                    }
                     if let Kind::Input { multiline, read_only, .. } = &mut input.kind {
                         *multiline = true;
                         *read_only = node["read_only"].as_bool().unwrap_or(false);
@@ -803,6 +814,141 @@ mod tests {
         assert_eq!(session.borrow().output.values["result"]["message"], "No trusted Ject executable configured");
     }
 
+    #[test]
+    #[ignore = "requires an offscreen WGPU adapter"]
+    fn paints_jgui_syntax_in_real_framebuffer() {
+        use ::brockmann::{render::RenderOptions, Renderer};
+        use std::{io::Write, sync::mpsc};
+
+        pollster::block_on(async {
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+            let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
+                force_fallback_adapter: true,
+                ..Default::default()
+            }).await.expect("offscreen WGPU adapter");
+            let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+            let renderer_format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            let mut renderer = Renderer::new(device, queue, renderer_format);
+            let (width, height) = (800u32, 550u32);
+            let extent = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+            let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("JGUI editor screenshot"),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: renderer_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let source = "# A tiny Ject program\nfn greet(name)\n    return \"Hello, \" + name\nend\n\nlet count = 3\nfor i in 1..count\n    print greet(\"Ject\")\nend";
+            let nodes = [
+                json!({"kind":"heading","text":"Ject source"}),
+                json!({"kind":"label","text":"Live syntax colors • keywords, strings, numbers, and comments"}),
+                json!({"kind":"multiline","id":"source","value":source, "height":310, "syntax":"ject"}),
+                json!({"kind":"button","id":"close","text":"Close","close":true}),
+            ];
+            let viewport = Rect::new(0., 0., width as f32, height as f32);
+            let theme = theme::named("metro-dark");
+            let mut ui = Ui::new(theme.clone());
+            ui.reconcile(View::new().build(&nodes, &Map::new(), viewport).unwrap(), viewport);
+            renderer.render(&ui.scene(), &texture.create_view(&Default::default()), RenderOptions {
+                size: [width, height], scale: 1., text_scale: 1., background: theme.bg,
+            }).unwrap();
+
+            let stride = (width * 4).div_ceil(256) * 256;
+            let output = renderer.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None, size: u64::from(stride * height),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut encoder = renderer.device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &output, layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0, bytes_per_row: Some(stride), rows_per_image: Some(height),
+                    },
+                },
+                extent,
+            );
+            renderer.queue.submit(Some(encoder.finish()));
+            let (send, receive) = mpsc::channel();
+            output.slice(..).map_async(wgpu::MapMode::Read, move |result| send.send(result).unwrap());
+            renderer.device.poll(wgpu::PollType::Wait).unwrap();
+            receive.recv().unwrap().unwrap();
+            let bytes = output.slice(..).get_mapped_range();
+            let rows = bytes.chunks_exact(stride as usize);
+            let pixels = rows.clone().flat_map(|row| row[..width as usize * 4].chunks_exact(4));
+            for target in [[0xd7u8, 0xaf, 0xff], [0xa8, 0xdb, 0x9a], [0xff, 0xc4, 0x86], [0xaa, 0xb6, 0xc6]] {
+                let hits = pixels.clone().filter(|pixel| {
+                    pixel.iter().take(3).zip(target).all(|(&actual, expected)| actual.abs_diff(expected) <= 7)
+                }).count();
+                assert!(hits >= 2, "expected rendered syntax tint {target:?}; saw {hits} pixels");
+            }
+            if let Some(path) = std::env::var_os("JGUI_SYNTAX_SNAPSHOT") {
+                let mut file = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+                write!(file, "P6\n{width} {height}\n255\n").unwrap();
+                for pixel in pixels {
+                    file.write_all(&pixel[..3]).unwrap();
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn paint_only_highlights_keep_caret_and_undo_and_clear_after_edits() {
+        use ::brockmann::{scene::Primitive, ui::Input};
+
+        let viewport = Rect::new(0., 0., 680., 560.);
+        let mut ui = Ui::new(theme::named("metro-dark"));
+        let mut view = View::new();
+        let make = |highlight: bool| {
+            let mut editor = json!({"kind":"multiline","id":"source","value":"let λ"});
+            if highlight {
+                editor["highlights"] = json!({"text":"let λ","spans":[
+                    {"line":1, "start_byte":0, "end_byte":3, "kind":"keyword"}
+                ]});
+            }
+            vec![editor]
+        };
+        let count = |ui: &mut Ui| ui.scene().draws.iter().map(|d| {
+            match &d.primitive {
+                Primitive::ShapedText {source_spans, ..} => source_spans.len(),
+                _ => 0,
+            }
+        }).sum::<usize>();
+        let no_spans = make(false);
+        let colored = make(true);
+        ui.reconcile(view.build(&no_spans, &Map::new(), viewport).unwrap(), viewport);
+        assert!(ui.focus_text(Id::from("source"), Some(1)));
+        let position = ui.ime_cursor_rect().unwrap();
+        assert_eq!(count(&mut ui), 0);
+        ui.reconcile(view.build(&colored, &Map::new(), viewport).unwrap(), viewport);
+        assert_eq!(count(&mut ui), 1);
+        assert_eq!(ui.ime_cursor_rect().unwrap(), position);
+        assert_eq!(ui.drain_events().count(), 0);
+
+        ui.input(Input::Text("!".into()));
+        assert_eq!(count(&mut ui), 0, "the native editor text changed before reconciliation");
+        let text = ui.drain_events().find_map(|e| match e {
+            Event::Changed(_, UiValue::Text(text)) => Some(text),
+            _ => None,
+        }).unwrap();
+        assert_eq!(text, "!let λ");
+        ui.reconcile(view.build(&colored, &Map::from_iter([("source".into(), json!(text))]), viewport).unwrap(), viewport);
+        assert_eq!(count(&mut ui), 0);
+        let modifiers = if cfg!(target_os = "macos") {
+            Modifiers { command: true, ..Modifiers::default() }
+        } else {
+            Modifiers { control: true, ..Modifiers::default() }
+        };
+        ui.input(Input::Key { key: Key::Character("z".into()), modifiers });
+        assert!(ui.drain_events().any(|e| matches!(e, Event::Changed(_, UiValue::Text(ref text)) if text == "let λ")));
+    }
     #[test]
     fn opening_equal_text_resets_undo_without_changing_the_public_editor_id() {
         use ::brockmann::ui::Input;
