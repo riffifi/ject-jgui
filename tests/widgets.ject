@@ -51,7 +51,7 @@ assert(document.title == "Studio", "document title")
 assert(document.width == 900 and document.height == 640, "document dimensions")
 assert(document.state.bpm == 120, "document initial state")
 assert(document.theme == "midnight", "document theme")
-assert(len(gui.THEMES) == 6, "published theme list")
+assert(len(gui.THEMES) == 7, "published theme list")
 assert(gui.validate(document), "headless native validation")
 assert(gui.dispatch(document, "priority", "change", 4) == 4, "change callbacks cross the native ABI")
 
@@ -289,3 +289,13 @@ assert(colors.widgets[0].syntax == "ject")
 let highlight = {text: "let", spans: [{line: 1, start_byte: 0, end_byte: 3, kind: "keyword"}]}
 let syntax_widget = gui.multiline("other", "Other", "let", highlights=highlight)
 assert(syntax_widget.highlights.spans[0].kind == "keyword")
+
+
+let editor_workspace = [
+    {kind: "button", id: "run", text: "Run", compact: true, style: "accent"},
+    {kind: "label", text: "Ject", role: "mono"},
+    {kind: "separator", visible_rule: true},
+    {kind: "text_input", id: "line", submit: "go_to_line"},
+    {kind: "multiline", id: "editor", line_numbers: true, fill: true, syntax: "ject"}
+]
+assert(gui.validate(gui.document("Editor workspace", editor_workspace, theme="studio")))
