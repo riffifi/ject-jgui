@@ -3,7 +3,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
 pub(crate) fn valid_shortcut(chord: &str) -> bool {
-    if chord == "F5" {
+    if matches!(chord, "F3" | "Shift+F3" | "F5") {
         return true;
     }
     let Some(letter) = chord
@@ -53,28 +53,45 @@ pub(crate) fn emit_event(
 pub(crate) struct FocusRequest {
     pub id: String,
     pub line: Option<usize>,
+    pub columns: Option<(usize, usize)>,
 }
 
 fn focus_request(value: &Value) -> Option<FocusRequest> {
-    let (id, line) = if let Some(id) = value.as_str() {
-        (id, None)
+    fn whole(value: &Value) -> Option<usize> {
+        let n = value.as_f64()?;
+        // Ject can encode whole numbers as JSON floats. Bound before casting.
+        if n.fract() != 0. || !(1. ..= f64::from(u32::MAX)).contains(&n) {
+            return None;
+        }
+        usize::try_from(n as u32).ok()
+    }
+    let (id, line, columns) = if let Some(id) = value.as_str() {
+        (id, None, None)
     } else {
         let request = value.as_object()?;
         let id = request.get("id")?.as_str()?;
         let line = match request.get("line") {
             None => None,
-            Some(line) => {
-                let n = line.as_f64()?;
-                // Ject can encode whole numbers as JSON floats. Bound before casting.
-                if n.fract() != 0. || !(1. ..= f64::from(u32::MAX)).contains(&n) {
+            Some(line) => Some(whole(line)?),
+        };
+        let columns = match (request.get("column"), request.get("end_column")) {
+            (None, None) => None,
+            (Some(start), finish) if line.is_some() => {
+                let start = whole(start)?;
+                let finish = match finish {
+                    Some(finish) => whole(finish)?,
+                    None => start,
+                };
+                if finish < start {
                     return None;
                 }
-                Some(usize::try_from(n as u32).ok()?)
+                Some((start, finish))
             }
+            _ => return None,
         };
-        (id, line)
+        (id, line, columns)
     };
-    (!id.is_empty()).then(|| FocusRequest { id: id.into(), line })
+    (!id.is_empty()).then(|| FocusRequest { id: id.into(), line, columns })
 }
 
 pub(crate) fn merge_action(action: &Value, output: &mut Output) -> bool {

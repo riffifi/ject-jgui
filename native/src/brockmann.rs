@@ -469,6 +469,9 @@ fn shortcut_chord(key: &Key, m: Modifiers, macos: bool) -> Option<String> {
     if m.alt {
         return None;
     }
+    if *key == Key::F3 && !m.control && !m.command {
+        return Some(if m.shift { "Shift+F3" } else { "F3" }.into());
+    }
     if *key == Key::F5 && !m.control && !m.command && !m.shift {
         return Some("F5".into());
     }
@@ -611,7 +614,11 @@ impl Application for App {
             && find_widget(&session.widgets, &request.id).is_some()
         {
             if let Some((&id, _)) = self.view.ids.iter().find(|(_, name)| *name == &request.id) {
-                ui.focus_text(id, request.line);
+                if let (Some(line), Some((start, finish))) = (request.line, request.columns) {
+                    ui.focus_text_range(id, line, start, finish);
+                } else {
+                    ui.focus_text(id, request.line);
+                }
             }
         }
     }
@@ -942,8 +949,16 @@ mod tests {
             let mut view = View::new();
             ui.reconcile(view.build(nodes, state, viewport).unwrap(), viewport);
             if let Some(id) = view.ids.iter().find_map(|(id, name)| (name == "source").then_some(*id)) {
-                if fixture.is_some() {
-                    ui.focus_text(id, Some(3));
+                if let Some(ref fixture) = fixture {
+                    if let (Some(line), Some(start), Some(end)) = (
+                        fixture["selection"]["line"].as_u64(),
+                        fixture["selection"]["column"].as_u64(),
+                        fixture["selection"]["end_column"].as_u64(),
+                    ) {
+                        assert!(ui.focus_text_range(id, line as usize, start as usize, end as usize));
+                    } else {
+                        ui.focus_text(id, Some(3));
+                    }
                 }
             }
             renderer.render(&ui.scene(), &texture.create_view(&Default::default()), RenderOptions {
@@ -1226,6 +1241,47 @@ mod tests {
         assert!(ui.drain_events().any(|event| matches!(event,
             Event::Changed(_, UiValue::Text(edited)) if edited.ends_with("\n#print 90")
         )));
+    }
+
+    #[test]
+    fn search_range_selects_unicode_without_editing_and_preserves_undo() {
+        use ::brockmann::ui::Input;
+
+        let text = "one\nλ🙂 beta\nlast";
+        let nodes = [json!({"kind":"multiline","id":"source","value":text,"height":120})];
+        let viewport = Rect::new(0., 0., 680., 560.);
+        let mut ui = Ui::new(theme::named("studio"));
+        ui.reconcile(View::new().build(&nodes, &Map::new(), viewport).unwrap(), viewport);
+        let id = Id::from("source");
+        assert!(!ui.focus_text_range(id, 2, 0, 3));
+        assert!(!ui.focus_text_range(id, 2, 2, 90));
+        assert!(!ui.focus_text_range(id, 2, 3, 1));
+        assert!(ui.focus_text_range(id, 2, 1, 3));
+        let color = theme::named("studio").accent.alpha(0.4);
+        let selected: Vec<_> = ui.scene().draws.iter().filter_map(|draw| match draw.primitive {
+            ::brockmann::scene::Primitive::Rect { color: found, bounds, .. } if found == color => Some(bounds),
+            _ => None,
+        }).collect();
+        assert_eq!(selected.len(), 1, "only one logical line is selected");
+        assert!((selected[0].y - ui.ime_cursor_rect().unwrap().y).abs() <= 2.);
+        assert!(!ui.drain_events().any(|e| matches!(e, Event::Changed(..))));
+        ui.input(Input::ImePreedit("仮".into(), Some((0, 3))));
+        assert!(!ui.focus_text_range(id, 1, 1, 2));
+        ui.input(Input::ImePreedit(String::new(), None));
+        ui.input(Input::Text("•".into()));
+        assert!(ui.drain_events().any(|e| matches!(e,
+            Event::Changed(_, UiValue::Text(edited)) if edited == "one\n• beta\nlast"
+        )));
+        let primary = if cfg!(target_os = "macos") {
+            Modifiers { command: true, ..Modifiers::default() }
+        } else {
+            Modifiers { control: true, ..Modifiers::default() }
+        };
+        ui.input(Input::Key { key: Key::Character("z".into()), modifiers: primary });
+        assert!(ui.drain_events().any(|e| matches!(e,
+            Event::Changed(_, UiValue::Text(edited)) if edited == text
+        )));
+        assert_eq!(shortcut_chord(&Key::F3, Modifiers { shift: true, ..Modifiers::default() }, false).as_deref(), Some("Shift+F3"));
     }
 
     #[test]

@@ -354,9 +354,17 @@ mod tests {
             assert!(output.focus.is_none(), "must reject {invalid}");
         }
         merge_action(&json!({"focus":"search"}), &mut output);
-        assert_eq!(output.focus.take(), Some(FocusRequest { id:"search".into(), line:None }));
+        assert_eq!(output.focus.take(), Some(FocusRequest { id:"search".into(), line:None, columns:None }));
         merge_action(&json!({"focus":{"id":"source","line":3.0}}), &mut output);
-        assert_eq!(output.focus.take(), Some(FocusRequest { id:"source".into(), line:Some(3) }));
+        assert_eq!(output.focus.take(), Some(FocusRequest { id:"source".into(), line:Some(3), columns:None }));
+        merge_action(&json!({"focus":{"id":"source","line":2,"column":3,"end_column":6}}), &mut output);
+        assert_eq!(output.focus.take(), Some(FocusRequest {
+            id: "source".into(), line: Some(2), columns: Some((3, 6)),
+        }));
+        for focus in [json!({"id":"source","column":3}), json!({"id":"source","line":1,"column":2,"end_column":1})] {
+            merge_action(&json!({"focus":focus}), &mut output);
+            assert!(output.focus.is_none());
+        }
     }
 
     #[test]
