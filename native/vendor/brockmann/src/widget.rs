@@ -197,6 +197,8 @@ pub struct Widget {
     pub disabled: bool,
     /// Skip value interpolation for real-time/hardware controlled values.
     pub animate_value: bool,
+    pub editor_gutter: bool,
+    pub rule: bool,
     pub source_spans: std::sync::Arc<[SourceSpan]>,
     /// Optional domain-specific numeric readout.
     pub format_value: Option<fn(f64) -> String>,
@@ -224,6 +226,8 @@ impl Widget {
             bounds: None,
             disabled: false,
             animate_value: true,
+            editor_gutter: false,
+            rule: false,
             source_spans: std::sync::Arc::default(),
             format_value: None,
             reorderable,

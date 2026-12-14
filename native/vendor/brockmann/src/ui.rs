@@ -709,11 +709,11 @@ impl Ui {
                     s.editor = Some(TextEditor::new(&mut self.fonts, value, *multiline));
                 }
                 if let Some(e) = &mut s.editor {
-                    let r = input_rect(n);
+                    let text = input_text_bounds(n);
                     e.resize(
                         &mut self.fonts,
-                        (r.w - 24.).max(1.),
-                        (r.h - 8.).max(1.),
+                        text.w,
+                        text.h,
                         self.theme.text_scale,
                     );
                 }
@@ -1090,15 +1090,15 @@ impl Ui {
                                 }
                             }
                             Kind::Input { .. } => {
-                                let r = input_rect(&n);
+                                let r = input_text_bounds(&n);
                                 if let Some(e) =
                                     self.states.get_mut(&drag.id).unwrap().editor.as_mut()
                                 {
                                     e.action(
                                         &mut self.fonts,
                                         TextAction::Drag {
-                                            x: (p.x - r.x - 12.) as i32,
-                                            y: (p.y - r.y - 8.) as i32,
+                                            x: (p.x - r.x) as i32,
+                                            y: (p.y - r.y) as i32,
                                         },
                                         false,
                                         now,
@@ -1234,6 +1234,7 @@ impl Ui {
                     }
                     Kind::Input { .. } => {
                         let r = input_rect(&n);
+                        let text_rect = input_text_bounds(&n);
                         if p.x > r.right() - 32.
                             && !self.read_only_input(id)
                             && !self.states[&id].editor.as_ref().unwrap().multiline
@@ -1245,13 +1246,13 @@ impl Ui {
                         } else {
                             let action = if double {
                                 TextAction::DoubleClick {
-                                    x: (p.x - r.x - 12.) as i32,
-                                    y: (p.y - r.y - 8.) as i32,
+                                    x: (p.x - text_rect.x) as i32,
+                                    y: (p.y - text_rect.y) as i32,
                                 }
                             } else {
                                 TextAction::Click {
-                                    x: (p.x - r.x - 12.) as i32,
-                                    y: (p.y - r.y - 8.) as i32,
+                                    x: (p.x - text_rect.x) as i32,
+                                    y: (p.y - text_rect.y) as i32,
                                 }
                             };
                             self.states
@@ -2296,10 +2297,10 @@ impl Ui {
         let n = self.focus.and_then(|id| self.node(id))?;
         let editor = self.states.get(&n.w.id)?.editor.as_ref()?;
         let (x, y) = editor.cursor_position()?;
-        let b = input_rect(&n);
+        let b = input_text_bounds(&n);
         Some(Rect::new(
-            b.x + 12. + x,
-            b.y + 8. + y,
+            b.x + x,
+            b.y + y,
             2.,
             20. * self.theme.text_scale,
         ))
@@ -2318,6 +2319,17 @@ impl Ui {
             .as_ref()
             .and_then(|d| self.node(d.id))
             .is_some_and(|n| n.w.range().is_some())
+    }
+    pub fn focused_single_line_input(&self) -> Option<Id> {
+        if self.popup.is_some() {
+            return None;
+        }
+        let id = self.focus?;
+        let node = self.node(id)?;
+        if node.w.disabled || !matches!(node.w.kind, Kind::Input { multiline: false, read_only: false, .. }) {
+            return None;
+        }
+        self.states.get(&id)?.editor.as_ref()?.preedit.is_empty().then_some(id)
     }
     pub fn text_focused(&self) -> bool {
         if matches!(
@@ -2711,6 +2723,10 @@ impl Ui {
                 }
             }
             Kind::Label { role } => {
+                if n.w.rule {
+                    scene.rect(Rect::new(r.x, r.center().y, r.w, 1.), t.line_strong, clip);
+                    return;
+                }
                 let text = if matches!(
                     role,
                     TypeRole::Display | TypeRole::Title | TypeRole::Heading
@@ -3012,9 +3028,9 @@ impl Ui {
                 };
                 scene.text(
                     Rect::new(
-                        r.x + if *style == ButtonStyle::Text { 0. } else { 16. },
+                        r.x + if *style == ButtonStyle::Text { 0. } else if r.h < 36. { 10. } else { 16. },
                         r.y + (r.h - role.style().line * text_scale) / 2.,
-                        r.w - 24.,
+                        if *style == ButtonStyle::Text { r.w } else if r.h < 36. { r.w - 16. } else { r.w - 24. },
                         role.style().line * text_scale,
                     ),
                     &n.w.label,
@@ -3053,9 +3069,36 @@ impl Ui {
                     );
                 }
                 if let Some(e) = &s.editor {
-                    let text_bounds =
-                        Rect::new(b.x + 12., b.y + 8., (b.w - 24.).max(0.), (b.h - 8.).max(0.));
-                    let text_clip = clip.intersect(b.inset(4.));
+                    let text_bounds = input_text_bounds(n);
+                    let panel = if n.w.editor_gutter { t.surface } else { t.bg };
+                    let clip_inside = clip.intersect(b.inset(4.));
+                    let text_clip = if n.w.editor_gutter {
+                        clip_inside.intersect(Rect::new(text_bounds.x, b.y, text_bounds.w + 4., b.h))
+                    } else { clip_inside };
+                    if n.w.editor_gutter {
+                        let gutter_width = text_bounds.x - b.x - 10.;
+                        scene.rect(b, panel, clip);
+                        scene.rect(Rect::new(b.x, b.y, gutter_width, b.h), panel.mix(t.bg, 0.6), clip);
+                        scene.rect(Rect::new(b.x + gutter_width, b.y, 1., b.h), t.line_strong, clip);
+                        let gutter_clip = clip.intersect(b.inset(3.));
+                        let cursor = e.editor.cursor().line;
+                        e.editor.with_buffer(|buffer| {
+                            for run in buffer.layout_runs() {
+                                let number = (run.line_i + 1).to_string();
+                                let current = focus && run.line_i == cursor;
+                                if current {
+                                    scene.rect(Rect::new(text_bounds.x, text_bounds.y + run.line_top,
+                                        text_bounds.w, run.line_height), t.accent.alpha(0.055), text_clip);
+                                }
+                                let line_color = if current { accent } else { t.fg.mix(panel, 0.35) };
+                                scene.text(
+                                    Rect::new(b.x + gutter_width - 8. - number.len() as f32 * 8.4 * text_scale,
+                                        text_bounds.y + run.line_top, gutter_width, run.line_height),
+                                    number, TypeRole::MonoValue, line_color, gutter_clip,
+                                );
+                            }
+                        });
+                    }
                     if let Some((a, z)) = e.editor.selection_bounds() {
                         e.editor.with_buffer(|buffer| {
                             for run in buffer.layout_runs() {
@@ -3086,7 +3129,7 @@ impl Ui {
                                 } else {
                                     std::sync::Arc::default()
                                 },
-                                source_background: t.bg,
+                                source_background: panel,
                             },
                             text_clip,
                         )
@@ -4464,6 +4507,11 @@ fn input_rect(n: &Node) -> Rect {
     } else {
         Rect::new(n.bounds.x, n.bounds.y + 24., n.bounds.w, 40.)
     }
+}
+fn input_text_bounds(n: &Node) -> Rect {
+    let b = input_rect(n);
+    let offset = if n.w.editor_gutter { 72. } else { 12. };
+    Rect::new(b.x + offset, b.y + 8., (b.w - offset - 12.).max(1.), (b.h - 8.).max(1.))
 }
 fn format_value(v: f64) -> String {
     if v.abs() >= 100. || (v - v.round()).abs() < 0.005 {

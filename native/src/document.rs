@@ -367,6 +367,35 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.{key} must be a boolean"));
                 }
             }
+            for key in ["line_numbers", "fill", "compact", "visible_rule"] {
+                if let Some(value) = widget.get(key) {
+                    let allowed = match key {
+                        "line_numbers" | "fill" => kind == "multiline",
+                        "compact" => kind == "button",
+                        _ => kind == "separator",
+                    };
+                    if !value.is_boolean() || !allowed {
+                        return Err(format!("{location}.{key} is not valid for this widget"));
+                    }
+                }
+            }
+            if let Some(submit) = widget.get("submit") {
+                if kind != "text_input" || !submit.as_str().is_some_and(|id| {
+                    !id.is_empty() && id.len() <= 80 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+                }) {
+                    return Err(format!("{location}.submit expects a command ID on a text_input"));
+                }
+            }
+            if let Some(style) = widget.get("style") {
+                if kind != "button" || !matches!(style.as_str(), Some("quiet" | "accent")) {
+                    return Err(format!("{location}.style must be quiet or accent on a button"));
+                }
+            }
+            if let Some(role) = widget.get("role") {
+                if !matches!(kind, "label" | "badge") || !matches!(role.as_str(), Some("caption" | "mono")) {
+                    return Err(format!("{location}.role must be caption or mono on a label"));
+                }
+            }
             if let Some(syntax) = widget.get("syntax").filter(|syntax| !syntax.is_null()) {
                 if kind != "multiline" || syntax.as_str() != Some("ject") {
                     return Err(format!("{location}.syntax only supports 'ject' on multiline widgets"));

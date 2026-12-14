@@ -298,3 +298,20 @@ cargo clippy --manifest-path native/Cargo.toml -p jgui --all-targets -- -D warni
 Brockmann is a portable, licensed source snapshot inside `native/vendor`, not a
 path into a developer's home directory. Its provenance and the small hosting
 patch are recorded in `native/vendor/brockmann/JGUI-PROVENANCE.md`.
+
+### Editor layout
+
+Set `line_numbers = true` on a multiline widget to display exact logical line
+numbers. The gutter uses the native editor's visible layout runs, so it
+scrolls with the source and does not change the document, selection, or undo.
+A top-level multiline widget with `fill = true` uses the height remaining
+after adjacent toolbars and output panes, with a 160px minimum.
+
+For denser layouts, set `compact = true` and `style = "quiet"` or
+`style = "accent"` on buttons. Labels support `role = "caption"` or
+`role = "mono"`; separators opt into a visible rule with
+`visible_rule = true`. The neutral, dark `studio` theme keeps the source
+panel distinct from the surrounding controls.
+
+Single-line inputs can set `submit = "command_id"` to emit a shortcut event
+on Enter while focused. It does not fire during IME composition or on key repeat.
