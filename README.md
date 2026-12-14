@@ -307,6 +307,14 @@ scrolls with the source and does not change the document, selection, or undo.
 A top-level multiline widget with `fill = true` uses the height remaining
 after adjacent toolbars and output panes, with a 160px minimum.
 
+For source fields, opt in with `code_editing = true`. Enter keeps the current
+line's leading indentation, Tab advances to the next four-character stop,
+and Shift+Tab outdents. A selection edits all touched lines, excluding the
+next line when the selection ends at its start. Each change is one undo step.
+Set `tab_navigation = true` to let Tab move focus without editing; provide a
+discoverable shortcut to toggle it. The options do not affect single-line or
+read-only fields.
+
 For denser layouts, set `compact = true` and `style = "quiet"` or
 `style = "accent"` on buttons. Labels support `role = "caption"` or
 `role = "mono"`; separators opt into a visible rule with
