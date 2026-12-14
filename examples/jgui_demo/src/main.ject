@@ -24,6 +24,32 @@ fn update(event)
     end
 end
 
+fn picker_view(state)
+    return [
+        gui.heading("File picker"),
+        gui.label("Choose a path without opening or writing the file."),
+        gui.row([gui.button("choose_open", "Open…"), gui.button("choose_save", "Save As…")]),
+        gui.output("picker_status", "Result", state.status, 140),
+        gui.button("close", "Close", true)
+    ]
+end
+
+fn picker_update(event)
+    if event.kind == "dialog"
+        if event.value.status == "selected"
+            return {set: {status: event.value.path}}
+        elseif event.value.status == "cancelled"
+            return {set: {status: "No file selected."}}
+        else
+            return {set: {status: event.value.message}}
+        end
+    elseif event.id == "choose_open"
+        return {dialog: {kind: "open", id: "open_source"}}
+    elseif event.id == "choose_save"
+        return {dialog: {kind: "save", id: "save_source", name: "untitled.ject"}}
+    end
+end
+
 let initial = {count: 0, name: ""}
 let args = system.args()
 if len(args) == 1 and args[0] == "--smoke"
@@ -44,7 +70,9 @@ if len(args) == 1 and args[0] == "--smoke"
     assert(result.widgets[4].read_only)
     assert(result.closed)
     print "JGUI counter smoke passed"
+elseif len(args) == 1 and args[0] == "--picker"
+    gui.app("JGUI File Picker", picker_view, picker_update, state={status: "Ready."}, theme="metro-dark")
 else
-    assert(len(args) == 0, "usage: ject run -- [--smoke]")
+    assert(len(args) == 0, "usage: ject run -- [--smoke|--picker]")
     gui.app("JGUI Counter", view, update, state=initial, theme="metro-dark")
 end
