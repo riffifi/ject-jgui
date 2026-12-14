@@ -1,7 +1,7 @@
 //! Keyed view descriptions. The tree is diffed by stable application-chosen IDs.
 use crate::{
     Rect,
-    icons::Icon,
+    icons::{Icon, ToolbarIcon},
     layout::{Layout, Size},
     theme::{Color, TypeRole},
 };
@@ -18,6 +18,7 @@ impl From<&str> for Id {
 pub enum ButtonStyle {
     Primary,
     Secondary,
+    SelectedTab,
     Text,
 }
 #[derive(Clone, Debug)]
@@ -199,6 +200,7 @@ pub struct Widget {
     pub animate_value: bool,
     /// Multiline identities from the application root to park without rendering.
     pub retained_editors: Vec<Id>,
+    pub toolbar_icon: Option<ToolbarIcon>,
     pub editor_gutter: bool,
     pub rule: bool,
     pub source_spans: std::sync::Arc<[SourceSpan]>,
@@ -229,6 +231,7 @@ impl Widget {
             disabled: false,
             animate_value: true,
             retained_editors: Vec::new(),
+            toolbar_icon: None,
             editor_gutter: false,
             rule: false,
             source_spans: std::sync::Arc::default(),

@@ -47,3 +47,30 @@ impl Icon {
         }
     }
 }
+
+/// A small, build-time-tessellated subset of Lucide for labeled actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolbarIcon(usize);
+
+impl ToolbarIcon {
+    pub fn from_name(name: &str) -> Option<Self> {
+        TOOLBAR_ICONS.iter().position(|(key, _, _)| *key == name).map(Self)
+    }
+
+    pub fn paint(self, scene: &mut Scene, bounds: Rect, color: Color, clip: Rect) {
+        let (_, vertices, indices) = TOOLBAR_ICONS[self.0];
+        let point = |index: u16| {
+            let [x, y] = vertices[index as usize];
+            Point::new(bounds.x + x * bounds.w / 24., bounds.y + y * bounds.h / 24.)
+        };
+        for triangle in indices.chunks_exact(3) {
+            scene.push(
+                Primitive::Triangle {
+                    points: [point(triangle[0]), point(triangle[1]), point(triangle[2])],
+                    color,
+                },
+                clip,
+            );
+        }
+    }
+}
