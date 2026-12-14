@@ -1,5 +1,6 @@
 mod brockmann;
 mod document;
+mod picker;
 mod theme;
 
 use document::*;
@@ -12,6 +13,7 @@ pub(crate) struct Output {
     clicked: HashMap<String, bool>,
     error: Option<String>,
     focus: Option<FocusRequest>,
+    dialog: Option<picker::Request>,
 }
 
 /// A session owns state independently of windows and graphics devices.
@@ -142,8 +144,8 @@ impl Session {
         Ok(close)
     }
 
-    fn app_event(&mut self, kind: &str, id: &str) -> Result<bool, String> {
-        let action = emit_event(self.host, self.on_event, kind, id, Value::Null, &self.output.values)?;
+    fn app_event(&mut self, kind: &str, id: &str, value: Value) -> Result<bool, String> {
+        let action = emit_event(self.host, self.on_event, kind, id, value, &self.output.values)?;
         let close = merge_action(&action, &mut self.output);
         self.refresh()?;
         Ok(close)
@@ -157,15 +159,21 @@ impl Session {
     }
 
     fn safe_app_event(&mut self, kind: &str, id: &str) -> bool {
+        self.safe_app_event_value(kind, id, Value::Null)
+    }
+
+    fn safe_app_event_value(&mut self, kind: &str, id: &str, value: Value) -> bool {
         let previous = self.output.values.clone();
         let pending_focus = self.output.focus.clone();
-        match self.app_event(kind, id) {
+        let pending_dialog = self.output.dialog.clone();
+        match self.app_event(kind, id, value) {
             Ok(close) => close,
             Err(_) => {
                 // A failed guard must not destroy the live editor. Keep the
                 // previous valid view/state, without logging application data.
                 self.output.values = previous;
                 self.output.focus = pending_focus;
+                self.output.dialog = pending_dialog;
                 eprintln!("JGUI {kind} handler failed; window kept open");
                 false
             }

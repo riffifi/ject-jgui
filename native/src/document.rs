@@ -91,6 +91,9 @@ pub(crate) fn merge_action(action: &Value, output: &mut Output) -> bool {
     if let Some(request) = action.get("focus").and_then(focus_request) {
         output.focus = Some(request);
     }
+    if let Some(request) = action.get("dialog").and_then(crate::picker::Request::parse) {
+        output.dialog = Some(request);
+    }
     action
         .get("close")
         .and_then(Value::as_bool)
