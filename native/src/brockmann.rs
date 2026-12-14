@@ -60,25 +60,38 @@ impl View {
     ) -> Result<Widget, String> {
         self.ids.clear();
         self.generated.clear();
-        let margin = if viewport.w < 720. { 24. } else { 48. };
+        let compact = widgets.iter().any(|node| node["fill"] == true);
+        let margin = if compact { 22. } else if viewport.w < 720. { 24. } else { 48. };
+        let top_margin = if compact { 18. } else { 24. };
+        let gap = if compact { 8. } else { 12. };
         let width = (viewport.w - 2. * margin).max(1.);
         let mut children = Vec::new();
+        let mut fill_index = None;
         for (i, node) in widgets.iter().enumerate() {
             if let Some(widget) = self.node(node, values, &format!("root/{i}"), width)? {
+                if fill_index.is_none() && node["fill"] == true {
+                    fill_index = Some(children.len());
+                }
                 children.push(widget);
             }
         }
+        let available = (viewport.h - 2. * top_margin).max(1.);
+        if let Some(index) = fill_index {
+            let fixed: f32 = children.iter().enumerate().filter(|(i, _)| *i != index)
+                .map(|(_, node)| node.size.height).sum();
+            children[index].size.height = (available - fixed - gap * children.len().saturating_sub(1) as f32).max(160.);
+        }
         self.drafts
             .retain(|name, _| self.ids.values().any(|id| id == name));
-        let content = Widget::column(Id::from("@jgui:content"), children).gap(12.);
+        let content = Widget::column(Id::from("@jgui:content"), children).gap(gap);
         // Brockmann has one scroll surface per Ui. The app root is that surface;
         // legacy scroll groups remain ordinary composition inside it.
         Ok(content
             .at(Rect::new(
                 margin,
-                24.,
+                top_margin,
                 (viewport.w - 2. * margin).max(1.),
-                (viewport.h - 48.).max(1.),
+                available,
             ))
             .scrollable())
     }
@@ -150,9 +163,9 @@ impl View {
                     }
                 }
                 let mut group = if kind == "row" {
-                    Widget::row(id, nested).gap(12.)
+                    Widget::row(id, nested).gap(gap)
                 } else {
-                    Widget::column(id, nested).gap(12.)
+                    Widget::column(id, nested).gap(gap)
                 };
                 if kind == "collapsible" {
                     // The disclosure button owns the public key, the container a private one.
@@ -184,27 +197,40 @@ impl View {
                 size_group(group)
             }
             "heading" => Widget::label(id, title, TypeRole::Title),
-            "label" | "badge" => Widget::label(id, title, TypeRole::Body),
+            "label" | "badge" => Widget::label(id, title, match node["role"].as_str() {
+                Some("caption") => TypeRole::Label,
+                Some("mono") => TypeRole::MonoValue,
+                _ => TypeRole::Body,
+            }),
             "plot" => plot_widget(id, title, node)?,
             "code" => Widget::label(id, title, TypeRole::MonoValue),
             "value_text" => Widget::label(id, format!("{title}{}", display(value)), TypeRole::Body),
-            "separator" => Widget::label(id, "", TypeRole::Caption).height(4.),
+            "separator" => {
+                let mut widget = Widget::label(id, "", TypeRole::Caption).height(4.);
+                widget.rule = node["visible_rule"] == true;
+                widget
+            },
             "spacer" => Widget::label(id, "", TypeRole::Caption)
                 .height(value.as_f64().unwrap_or(8.).max(0.) as f32),
-            "button" | "link" => Widget::button(
-                id,
-                title,
-                if kind == "link" {
-                    ButtonStyle::Text
-                } else {
-                    ButtonStyle::Secondary
-                },
-            ),
+            "button" | "link" => {
+                let style = match (kind.as_str(), node["style"].as_str()) {
+                    ("link", _) | (_, Some("quiet")) => ButtonStyle::Text,
+                    (_, Some("accent")) => ButtonStyle::Primary,
+                    _ => ButtonStyle::Secondary,
+                };
+                let width = ((title.chars().count() as f32 * 8.) + 24.).max(36.);
+                let mut button = Widget::button(id, title, style);
+                if node["compact"] == true {
+                    button = button.height(30.).width(width);
+                }
+                button
+            },
             "checkbox" | "toggle" => Widget::toggle(id, title, value.as_bool().unwrap_or(false)),
             "text_input" | "multiline" => {
                 let mut input = Widget::input(id, title, value.as_str().unwrap_or(""));
                 if kind == "multiline" {
                     let text = value.as_str().unwrap_or("");
+                    input.editor_gutter = node["line_numbers"] == true;
                     let spans = if let Some(spec) = node.get("highlights") {
                         crate::annotations::for_text(spec, text)
                     } else if node["syntax"] == "ject" {
@@ -531,7 +557,24 @@ impl Application for App {
         self.close |= self.session.borrow_mut().request_close();
         self.close
     }
-    fn shortcut(&mut self, key: &Key, modifiers: Modifiers, repeat: bool, _ui: &mut Ui) -> bool {
+    fn shortcut(&mut self, key: &Key, modifiers: Modifiers, repeat: bool, ui: &mut Ui) -> bool {
+        if *key == Key::Enter && !modifiers.control && !modifiers.command
+            && !modifiers.alt && !modifiers.shift
+        {
+            if let Some(name) = ui.focused_single_line_input().and_then(|id| self.view.ids.get(&id)) {
+                let mut session = self.session.borrow_mut();
+                let command = find_widget(&session.widgets, name)
+                    .and_then(|widget| widget.get("submit"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                if let Some(command) = command {
+                    if !repeat {
+                        self.close |= session.safe_app_event("shortcut", &command);
+                    }
+                    return true;
+                }
+            }
+        }
         let Some(chord) = shortcut_chord(key, modifiers, cfg!(target_os = "macos")) else {
             return false;
         };
@@ -781,6 +824,41 @@ mod tests {
     }
 
     #[test]
+    fn submit_only_handles_plain_enter_in_the_focused_input() {
+        use ::brockmann::ui::Input;
+        let host = ject_native::HostV1 {
+            call_callback: mock_callback, free_buffer: ject_native::free_buffer,
+        };
+        let doc = json!({
+            "widgets":[
+                {"kind":"text_input","id":"query","submit":"save","value":"1"},
+                {"kind":"multiline","id":"source","value":"print 1"}
+            ],
+            "state":{"count":0},"on_event":ject_native::callback(3)
+        });
+        let session = Rc::new(RefCell::new(Session::new(doc.as_object().unwrap().clone(), &host).unwrap()));
+        let mut app = App {
+            session: Rc::clone(&session), view: View::new(), title: "Test".into(),
+            close: false, picker: Picker::default(), runner: Runner::default(),
+        };
+        let mut ui = Ui::new(theme::named("studio"));
+        let viewport = Rect::new(0., 0., 680., 560.);
+        ui.reconcile(app.view(viewport), viewport);
+        let plain = Modifiers::default();
+        assert!(!app.shortcut(&Key::Enter, plain, false, &mut ui));
+        assert!(ui.focus_text(Id::from("query"), None));
+        assert!(!app.shortcut(&Key::Enter, Modifiers { shift: true, ..plain }, false, &mut ui));
+        ui.input(Input::ImePreedit("仮".into(), Some((0, 3))));
+        assert!(!app.shortcut(&Key::Enter, plain, false, &mut ui));
+        ui.input(Input::ImePreedit(String::new(), None));
+        assert!(app.shortcut(&Key::Enter, plain, false, &mut ui));
+        assert!(app.shortcut(&Key::Enter, plain, true, &mut ui));
+        assert_eq!(session.borrow().output.values["count"], 1);
+        assert!(ui.focus_text(Id::from("source"), None));
+        assert!(!app.shortcut(&Key::Enter, plain, false, &mut ui));
+    }
+
+    #[test]
     fn runner_only_dispatches_after_explicit_ui_activation() {
         let host = ject_native::HostV1 {
             call_callback: mock_callback,
@@ -829,7 +907,10 @@ mod tests {
             let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
             let renderer_format = wgpu::TextureFormat::Rgba8UnormSrgb;
             let mut renderer = Renderer::new(device, queue, renderer_format);
-            let (width, height) = (800u32, 550u32);
+            let fixture = std::env::var_os("JGUI_WIDGET_SCREENSHOT_MODEL").map(|path| {
+                serde_json::from_slice::<Value>(&std::fs::read(path).unwrap()).unwrap()
+            });
+            let (width, height) = if fixture.is_some() { (1060u32, 800u32) } else { (800u32, 550u32) };
             let extent = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
             let texture = renderer.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("JGUI editor screenshot"),
@@ -849,9 +930,22 @@ mod tests {
                 json!({"kind":"button","id":"close","text":"Close","close":true}),
             ];
             let viewport = Rect::new(0., 0., width as f32, height as f32);
-            let theme = theme::named("metro-dark");
+            let empty = Map::new();
+            let (nodes, state, palette): (&[Value], &Map<String, Value>, &str) =
+                if let Some(ref fixture) = fixture {
+                    (fixture["nodes"].as_array().unwrap(), fixture["state"].as_object().unwrap(), "studio")
+                } else {
+                    (&nodes, &empty, "metro-dark")
+                };
+            let theme = theme::named(palette);
             let mut ui = Ui::new(theme.clone());
-            ui.reconcile(View::new().build(&nodes, &Map::new(), viewport).unwrap(), viewport);
+            let mut view = View::new();
+            ui.reconcile(view.build(nodes, state, viewport).unwrap(), viewport);
+            if let Some(id) = view.ids.iter().find_map(|(id, name)| (name == "source").then_some(*id)) {
+                if fixture.is_some() {
+                    ui.focus_text(id, Some(3));
+                }
+            }
             renderer.render(&ui.scene(), &texture.create_view(&Default::default()), RenderOptions {
                 size: [width, height], scale: 1., text_scale: 1., background: theme.bg,
             }).unwrap();
@@ -1094,6 +1188,44 @@ mod tests {
             rebuild(&mut app, &mut ui);
             assert_eq!(session.borrow().output.values["source"], expected);
         }
+    }
+
+    #[test]
+    fn editor_gutter_matches_scrolled_layout_and_fill_reacts_to_panes() {
+        use ::brockmann::scene::Primitive;
+
+        let text = (1..=90).map(|row| format!("print {row}")).collect::<Vec<_>>().join("\n");
+        let tall = Rect::new(0., 0., 840., 640.);
+        let small = Rect::new(0., 0., 840., 460.);
+        let editor = json!({"kind":"multiline","id":"source","value":text,"line_numbers":true,"fill":true,"syntax":"ject"});
+        let pane = json!({"kind":"multiline","id":"console","read_only":true,"value":"result","height":110});
+        let id = Id::from("source");
+        let mut view = View::new();
+        let mut ui = Ui::new(theme::named("studio"));
+        let nodes = [editor.clone(), pane];
+        ui.reconcile(view.build(&nodes, &Map::new(), tall).unwrap(), tall);
+        let full = ui.widget_geometry(id).unwrap().0;
+        ui.reconcile(view.build(&nodes, &Map::new(), small).unwrap(), small);
+        let short = ui.widget_geometry(id).unwrap().0;
+        assert!(short.h + 170. < full.h);
+        ui.reconcile(view.build(&[editor], &Map::new(), small).unwrap(), small);
+        assert!(ui.widget_geometry(id).unwrap().0.h >= short.h + 110.);
+        assert!(ui.focus_text(id, Some(90)));
+        let caret = ui.ime_cursor_rect().unwrap();
+        let scene = ui.scene();
+        let number = scene.draws.iter().find_map(|draw| match &draw.primitive {
+            Primitive::Text { text, bounds, .. } if text == "90" => Some(*bounds),
+            _ => None,
+        }).expect("scrolled logical line number");
+        assert!(number.x < caret.x);
+        assert!((number.y - caret.y).abs() <= 2., "line {number:?}, caret {caret:?}");
+        assert!(!scene.draws.iter().any(|draw| matches!(&draw.primitive,
+            Primitive::Text { text, .. } if text == "1"
+        )));
+        ui.input(::brockmann::ui::Input::Text("#".into()));
+        assert!(ui.drain_events().any(|event| matches!(event,
+            Event::Changed(_, UiValue::Text(edited)) if edited.ends_with("\n#print 90")
+        )));
     }
 
     #[test]
