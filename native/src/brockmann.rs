@@ -265,6 +265,8 @@ impl View {
                 if kind == "multiline" {
                     let text = value.as_str().unwrap_or("");
                     input.editor_gutter = node["line_numbers"] == true;
+                    input.code_editing = node["code_editing"] == true;
+                    input.tab_navigation = node["tab_navigation"] == true;
                     let spans = if let Some(spec) = node.get("highlights") {
                         crate::annotations::for_text(spec, text)
                     } else if node["syntax"] == "ject" {
@@ -911,6 +913,56 @@ mod tests {
         assert_eq!(session.borrow().output.values["count"], json!(1));
         assert!(app.close_requested(&mut ui));
         assert!(app.should_close());
+    }
+
+    #[test]
+    fn source_mode_indents_undoes_and_can_tab_out_of_editor() {
+        use ::brockmann::ui::Input;
+        let mut view = View::new();
+        let mut ui = Ui::new(theme::named("studio"));
+        let viewport = Rect::new(0., 0., 640., 420.);
+        let source = Id::from("source");
+        let field = Id::from("destination");
+        let model = |value: &str, navigate| vec![
+            json!({"kind":"multiline","id":"source","value":value,
+                   "code_editing":true,"tab_navigation":navigate}),
+            json!({"kind":"text_input","id":"destination","value":""}),
+        ];
+        ui.reconcile(view.build(&model("  λ", false), &Map::new(), viewport).unwrap(), viewport);
+        assert!(ui.focus_text(source, None));
+        let send = |ui: &mut Ui, key, modifiers| -> Vec<String> {
+            ui.input(Input::Key { key, modifiers });
+            ui.drain_events().filter_map(|e| match e {
+                Event::Changed(id, UiValue::Text(text)) if id == source => Some(text),
+                _ => None,
+            }).collect()
+        };
+        let plain = Modifiers::default();
+        send(&mut ui, Key::End, plain);
+        assert_eq!(send(&mut ui, Key::Tab, plain), ["  λ "]);
+        assert_eq!(send(&mut ui, Key::Enter, plain), ["  λ \n  "]);
+        let undo = Modifiers { control: true, ..plain };
+        assert_eq!(send(&mut ui, Key::Character("z".into()), undo), ["  λ "]);
+        assert_eq!(send(&mut ui, Key::Character("z".into()), undo), ["  λ"]);
+        ui.input(Input::ImePreedit("仮".into(), Some((0, 3))));
+        assert!(send(&mut ui, Key::Tab, plain).is_empty());
+        assert!(send(&mut ui, Key::Enter, plain).is_empty());
+        ui.input(Input::ImePreedit(String::new(), None));
+        ui.reconcile(view.build(&model("  λ", true), &Map::new(), viewport).unwrap(), viewport);
+        assert!(send(&mut ui, Key::Tab, plain).is_empty());
+        assert_eq!(ui.focused_single_line_input(), Some(field));
+
+        let text = "λ\nβ\nγ";
+        ui.reconcile(view.build(&model(text, false), &Map::new(), viewport).unwrap(), viewport);
+        assert!(ui.focus_text(source, Some(1)));
+        let shift = Modifiers { shift: true, ..plain };
+        assert!(send(&mut ui, Key::Tab, shift).is_empty());
+        send(&mut ui, Key::Down, shift);
+        send(&mut ui, Key::Down, shift);
+        assert_eq!(send(&mut ui, Key::Tab, plain), ["    λ\n    β\nγ"]);
+        assert_eq!(send(&mut ui, Key::Tab, shift), [text]);
+        assert_eq!(send(&mut ui, Key::Character("z".into()), undo), ["    λ\n    β\nγ"]);
+        assert_eq!(send(&mut ui, Key::Character("z".into()), undo), [text]);
     }
 
     #[test]
