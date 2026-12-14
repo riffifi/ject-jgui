@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "jgui"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "async-channel",
  "async-io",
@@ -1338,7 +1338,9 @@ dependencies = [
  "ject-native",
  "libc",
  "percent-encoding",
+ "pollster",
  "serde_json",
+ "wgpu",
  "zbus",
 ]
 
