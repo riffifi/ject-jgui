@@ -129,6 +129,21 @@ impl TextEditor {
         self.editor.shape_as_needed(fonts, false);
         self.preedit.clear();
     }
+    /// Move to the first character of an existing zero-based logical line.
+    /// This is navigation, not an edit or a history reset.
+    pub fn jump_to_line(&mut self, fonts: &mut FontSystem, line: usize) -> bool {
+        if !self.multiline
+            || !self.preedit.is_empty()
+            || !self.editor.with_buffer(|b| line < b.lines.len())
+        {
+            return false;
+        }
+        self.editor.set_selection(Selection::None);
+        self.editor.set_cursor(Cursor::new(line, 0));
+        self.last_edit = f64::NEG_INFINITY;
+        self.editor.shape_as_needed(fonts, false);
+        true
+    }
     pub fn horizontal_scroll(&self) -> f32 {
         self.editor.with_buffer(|b| b.scroll().horizontal)
     }

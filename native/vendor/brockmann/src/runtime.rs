@@ -45,6 +45,9 @@ pub trait Application {
     fn connected(&mut self, _input: InputSender) {}
     /// Non-blocking consumption of app-owned parameter channels, before view rebuild.
     fn update(&mut self, _ui: &mut Ui) {}
+    /// Apply view-dependent actions after keyed widgets and editors exist.
+    /// Deferred while the platform is composing text.
+    fn after_reconcile(&mut self, _ui: &mut Ui) {}
 
     /// Requested logical client size; embedding hosts may override it.
     fn initial_size(&self) -> (f64, f64) {
@@ -163,6 +166,9 @@ impl<A: Application> Host<A> {
         let mut tree = self.app.view(viewport);
         self.hot_reload.apply_layout(&mut tree);
         self.ui.reconcile(tree, viewport);
+        if !self.composing {
+            self.app.after_reconcile(&mut self.ui);
+        }
     }
     fn dispatch(&mut self, input: Input) {
         self.tick();
