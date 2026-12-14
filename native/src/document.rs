@@ -3,7 +3,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
 pub(crate) fn valid_shortcut(chord: &str) -> bool {
-    if matches!(chord, "F3" | "Shift+F3" | "F5") {
+    if matches!(chord, "F3" | "Shift+F3" | "F5" | "F6") {
         return true;
     }
     let Some(letter) = chord
@@ -283,8 +283,9 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
         widget_count: &mut usize,
         depth: usize,
     ) -> Result<(), String> {
-        const KINDS: [&str; 29] = [
+        const KINDS: [&str; 30] = [
             "row",
+            "editor_split",
             "wrap",
             "column",
             "group",
@@ -390,11 +391,13 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.retain_buffer requires a multiline widget with an explicit id and buffer_key"));
                 }
             }
-            for key in ["line_numbers", "fill", "compact", "visible_rule"] {
+            for key in ["line_numbers", "fill", "compact", "visible_rule", "hug"] {
                 if let Some(value) = widget.get(key) {
                     let allowed = match key {
-                        "line_numbers" | "fill" => kind == "multiline",
+                        "line_numbers" => kind == "multiline",
+                        "fill" => matches!(kind, "multiline" | "column" | "editor_split"),
                         "compact" => kind == "button",
+                        "hug" => kind == "row",
                         _ => kind == "separator",
                     };
                     if !value.is_boolean() || !allowed {
@@ -409,9 +412,19 @@ pub(crate) fn validate_document(document: &Map<String, Value>) -> Result<(), Str
                     return Err(format!("{location}.submit expects a command ID on a text_input"));
                 }
             }
+            if kind == "editor_split" && !widget.get("children").and_then(Value::as_array).is_some_and(|panes|
+                (1..=2).contains(&panes.len()) && panes.iter().all(|pane| pane["kind"] == "column")) {
+                return Err(format!("{location}.children expects a main column and optionally a leading sidebar column"));
+            }
             if let Some(icon) = widget.get("icon") {
                 if kind != "button" || icon.as_str().and_then(::brockmann::icons::ToolbarIcon::from_name).is_none() {
                     return Err(format!("{location}.icon must be a supported Lucide name on a button"));
+                }
+            }
+            if let Some(only) = widget.get("icon_only") {
+                if kind != "button" || !only.is_boolean() || (only == &Value::Bool(true) &&
+                    (widget["icon"].as_str().is_none() || !widget["text"].as_str().is_some_and(|s| !s.trim().is_empty()))) {
+                    return Err(format!("{location}.icon_only requires a button with icon and nonempty text"));
                 }
             }
             if let Some(style) = widget.get("style") {

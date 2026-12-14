@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 #[derive(Clone, Debug)]
 pub(crate) enum Action {
     Start { id: String, path: String, check: bool },
+    Diagnose { id: String, path: String, source: String },
     Stop,
 }
 
@@ -12,6 +13,15 @@ impl Action {
         let kind = value.get("kind")?.as_str()?;
         if kind == "stop" {
             return Some(Self::Stop);
+        }
+        if kind == "diagnose" {
+            let id = value.get("id")?.as_str()?;
+            let path = value.get("path")?.as_str()?;
+            let source = value.get("source")?.as_str()?;
+            if id.is_empty() || id.len() > 128 || path.len() > 4096 {
+                return None;
+            }
+            return Some(Self::Diagnose { id: id.into(), path: path.into(), source: source.into() });
         }
         let check = match kind {
             "run" => false,
@@ -55,26 +65,32 @@ impl Runner {
                 }
                 None
             }
-            Action::Start { id, path, check } => {
-                let Some(executable) = executable else {
-                    return Some((id, result("error", Some("No trusted Ject executable configured"))));
-                };
-                #[cfg(target_os = "linux")]
-                {
-                    if self.active.is_some() {
-                        return Some((id, result("busy", Some("A Ject command is already running"))));
-                    }
-                    match linux::Active::start(id.clone(), executable.into(), path, check, self.input.clone()) {
-                        Ok(active) => { self.active = Some(active); None }
-                        Err(_) => Some((id, result("error", Some("Could not start the runner worker")))),
-                    }
-                }
-                #[cfg(not(target_os = "linux"))]
-                {
-                    let _ = (path, check, executable);
-                    Some((id, result("error", Some("The Ject runner currently supports Linux only"))))
-                }
+            Action::Start { id, path, check } => self.start(id, path, check, None, executable),
+            Action::Diagnose { id, path, source } => self.start(id, path, false, Some(source), executable),
+        }
+    }
+
+    fn start(&mut self, id: String, path: String, check: bool, source: Option<String>, executable: Option<&str>) -> Option<(String, Value)> {
+        let Some(executable) = executable else {
+            return Some((id, result("error", Some("No trusted Ject executable configured"))));
+        };
+        if source.as_deref().is_some_and(|s| s.len() > 1024 * 1024 || s.contains('\0')) {
+            return Some((id, result("error", Some("Check accepts source up to 1 MiB without NUL"))));
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if self.active.is_some() {
+                return Some((id, result("busy", Some("A Ject command is already running"))));
             }
+            match linux::Active::start(id.clone(), executable.into(), path, check, source, self.input.clone()) {
+                Ok(active) => { self.active = Some(active); None }
+                Err(_) => Some((id, result("error", Some("Could not start the runner worker")))),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (path, check, source, executable);
+            Some((id, result("error", Some("The Ject runner currently supports Linux only"))))
         }
     }
 
@@ -92,6 +108,7 @@ impl Runner {
 
 #[cfg(target_os = "linux")]
 mod linux {
+    mod lsp;
     use super::*;
     use std::{
         io::{self, Read},
@@ -114,13 +131,23 @@ mod linux {
     }
 
     impl Active {
-        pub(super) fn start(id: String, executable: String, path: String, check: bool, input: Option<InputSender>) -> io::Result<Self> {
+        pub(super) fn start(id: String, executable: String, path: String, check: bool, source: Option<String>, input: Option<InputSender>) -> io::Result<Self> {
             let stop = Arc::new(AtomicBool::new(false));
             let cancelled = Arc::clone(&stop);
             let (send, receiver) = mpsc::channel();
             let worker = thread::Builder::new().name("jgui-ject-runner".into()).spawn(move || {
-                let value = execute(&executable, &path, check, &cancelled, TIMEOUT)
-                    .unwrap_or_else(|e| result("error", Some(&e.to_string())));
+                let outcome = match source {
+                    Some(source) => lsp::check(&executable, &path, &source, &cancelled, TIMEOUT),
+                    None => execute(&executable, &path, check, &cancelled, TIMEOUT),
+                };
+                let value = outcome.unwrap_or_else(|e| {
+                    let status = match e.kind() {
+                        io::ErrorKind::TimedOut => "timeout",
+                        io::ErrorKind::Interrupted => "cancelled",
+                        _ => "error",
+                    };
+                    result(status, Some(&e.to_string()))
+                });
                 let _ = send.send(value);
                 if let Some(input) = input {
                     input.send(Input::Refresh);
@@ -355,7 +382,7 @@ mod linux {
         fn worker_cancels_and_reaps_direct_child() {
             let dir = Scratch::new();
             let path = dir.source("blocking.ject", "echo $$ > child.pid; while :; do echo running; done");
-            let active = Active::start("run".into(), "/bin/sh".into(), path, false, None).unwrap();
+            let active = Active::start("run".into(), "/bin/sh".into(), path, false, None, None).unwrap();
             let pid_path = dir.0.join("child.pid");
             let until = Instant::now() + Duration::from_secs(3);
             let pid: libc::pid_t = loop {

@@ -201,6 +201,8 @@ pub struct Widget {
     /// Multiline identities from the application root to park without rendering.
     pub retained_editors: Vec<Id>,
     pub toolbar_icon: Option<ToolbarIcon>,
+    pub toolbar_icon_only: bool,
+    pub fill_y: bool,
     pub editor_gutter: bool,
     pub rule: bool,
     pub source_spans: std::sync::Arc<[SourceSpan]>,
@@ -232,6 +234,8 @@ impl Widget {
             animate_value: true,
             retained_editors: Vec::new(),
             toolbar_icon: None,
+            toolbar_icon_only: false,
+            fill_y: false,
             editor_gutter: false,
             rule: false,
             source_spans: std::sync::Arc::default(),

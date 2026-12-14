@@ -27,6 +27,11 @@ export fn separator()
     return {kind: "separator"}
 end
 
+export fn editor_split(main, sidebar=nil)
+    let panes = if sidebar == nil then [main] else [sidebar, main] end
+    return {kind: "editor_split", children: panes, fill: true}
+end
+
 export fn row(children)
     return {kind: "row", children: children}
 end
@@ -130,8 +135,9 @@ export fn spacer(points = 8)
     return {kind: "spacer", value: points}
 end
 
-export fn with_icon(button, name)
+export fn with_icon(button, name, icon_only=false)
     button.icon = name
+    button.icon_only = icon_only
     return button
 end
 
