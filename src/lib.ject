@@ -71,6 +71,11 @@ export fn multiline(id, label_text, initial = "", on_change = nil)
     return {kind: "multiline", id: id, label: label_text, value: initial, on_change: on_change}
 end
 
+# Selectable, monospaced output. Update it through application state, not input events.
+export fn output(id, label_text, text = "", height = 160)
+    return {kind: "multiline", id: id, label: label_text, value: text, height: height, read_only: true}
+end
+
 export fn checkbox(id, text, checked = false, on_change = nil)
     return {kind: "checkbox", id: id, text: text, value: checked, on_change: on_change}
 end
